@@ -106,9 +106,10 @@ def shimatoramaru(start: dt.date, end: dt.date) -> list[dict]:
         if not links:
             break
         oldest = None
+        today = dt.datetime.now(JST).date()
         for title, href in dict.fromkeys(links):
-            d = find_date(title, end.year)
-            if d and d > end + dt.timedelta(days=1):  # 年またぎ
+            d = find_date(title, today.year)
+            if d and d > today + dt.timedelta(days=1):  # 年またぎ（1月に12月の記事を見る場合）
                 d = d.replace(year=d.year - 1)
             if not d:
                 continue
@@ -288,10 +289,23 @@ def jma_10min(d: dt.date):
 def jma_daily(year: int, month: int) -> dict:
     url = (f"https://www.data.jma.go.jp/stats/etrn/view/daily_s1.php?prec_no={JMA['prec_no']}"
            f"&block_no={JMA['block_no']}&year={year}&month={month}&day=&view=")
-    df = pd.read_html(io.StringIO(get(url).text), attrs={"id": "tablefix1"})[0]
+    html = get(url).text
+    df = pd.read_html(io.StringIO(html), attrs={"id": "tablefix1"})[0]
     cols = _flat_cols(df)
-    ci = next(i for i, c in enumerate(cols) if "天気概況" in c and "昼" in c)
-    ai = next(i for i, c in enumerate(cols) if "平均風速" in c)
+    ci = next((i for i, c in enumerate(cols) if "天気概況" in c and "昼" in c), None)
+    ai = next((i for i, c in enumerate(cols) if "平均風速" in c), None)
+    if ci is None or ai is None:
+        # 見出しが列名として読めない場合: 表の並び（日,気圧2,降水3,気温3,湿度2,風5,日照,雪2,天気概況2）で取る
+        soup = BeautifulSoup(html, "html.parser")
+        out = {}
+        for tr in soup.select("#tablefix1 tr"):
+            tds = [td.get_text(strip=True) for td in tr.find_all("td")]
+            if len(tds) >= 21 and tds[0].isdigit():
+                out[int(tds[0])] = dict(sky=tds[19] or None,
+                                        wind_avg=pd.to_numeric(tds[11].strip(" )]"), errors="coerce"))
+        if not out:
+            raise RuntimeError("日別値の表を読めませんでした")
+        return out
     out = {}
     for r in range(len(df)):
         day = pd.to_numeric(df.iat[r, 0], errors="coerce")
