@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-03T21:42:53+09:00",
+ "updated": "2026-12-03T21:51:06+09:00",
  "boats": [
   "島虎丸",
   "恵比寿丸",
@@ -213,7 +213,8 @@
      "top": 15,
      "total": 89,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -803,7 +804,8 @@
      "top": 15,
      "total": 92,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -1101,7 +1103,8 @@
      "top": 16,
      "total": 99,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -2260,7 +2263,8 @@
      "top": 21,
      "total": 104,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -2552,7 +2556,8 @@
      "top": 14,
      "total": 106,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -3136,7 +3141,8 @@
      "top": 12,
      "total": 109,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -3735,7 +3741,8 @@
      "top": 20,
      "total": 112,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     },
     {
      "boat": "村由丸",
@@ -3748,7 +3755,8 @@
      "top": 4,
      "total": 21,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -4059,7 +4067,8 @@
      "top": 6,
      "total": 56,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     },
     {
      "boat": "ステイゴールド",
@@ -4072,7 +4081,8 @@
      "top": null,
      "total": null,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     },
     {
      "boat": "村由丸",
@@ -4085,7 +4095,8 @@
      "top": 5,
      "total": 28,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -4397,7 +4408,8 @@
      "top": null,
      "total": null,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -4695,7 +4707,8 @@
      "top": 7,
      "total": 36,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -4988,7 +5001,8 @@
      "top": 10,
      "total": 100,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -5271,7 +5285,8 @@
      "top": 5,
      "total": 36,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -6704,7 +6719,8 @@
      "top": 11,
      "total": 75,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -6991,7 +7007,8 @@
      "top": null,
      "total": null,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
@@ -7896,7 +7913,8 @@
      "top": 4,
      "total": 35,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
