@@ -117,7 +117,7 @@ def shimatoramaru(start: dt.date, end: dt.date) -> list[dict]:
             if not (start <= d <= end) or "タイラバ" not in title:
                 continue
             body = BeautifulSoup(get(href).text, "html.parser")
-            main = body.select_one("article, .blog, .post, main") or body
+            main = body.select_one("article, .blog, .post, main") or body.body or body
             text = main.get_text("\n", strip=True)
             trip = next((t for t in ("午前便", "午後便", "早朝便", "夕マズメ", "チャーター") if t in title), "便")
             has_s, has_w = "島虎丸" in title, "清和丸" in title
@@ -125,12 +125,10 @@ def shimatoramaru(start: dt.date, end: dt.date) -> list[dict]:
                       "清和丸（島虎丸2号艇）" if has_w else "島虎丸" if has_s else None)
             n = parse_numbers(title + " " + text)
             lines = [l.strip() for l in text.splitlines() if l.strip()]
-            i0 = next((i for i, l in enumerate(lines) if re.match(r"\d{1,2}月\d{1,2}日", l) and ("便" in l or "タイラバ" in l)), -1)
-            body_lines = []
-            for l in lines[i0 + 1:]:
-                if re.match(r"\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2}", l) or l.startswith("所在地"):
-                    break
-                body_lines.append(l)
+            # 記事の投稿日時行（例 2026年11月17日 22:19）の直前にある記事タイトル行から後ろが本文
+            ts = next((i for i, l in enumerate(lines) if re.match(r"\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2}", l)), len(lines))
+            i0 = next((i for i in range(ts - 1, -1, -1) if re.match(r"\d{1,2}月\d{1,2}日", lines[i]) and ("便" in lines[i] or "タイラバ" in lines[i])), -1)
+            body_lines = lines[i0 + 1:ts]
             body_after_title = "\n".join(body_lines)
             out.append(dict(date=d.isoformat(), boat="島虎丸", vessel=vessel, trip=trip, source=href, note=None,
                             comment=clean_comment(body_after_title), top_plus=False, **n))
