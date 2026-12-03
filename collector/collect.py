@@ -124,7 +124,14 @@ def shimatoramaru(start: dt.date, end: dt.date) -> list[dict]:
             vessel = ("島虎丸・清和丸" if has_s and has_w else
                       "清和丸（島虎丸2号艇）" if has_w else "島虎丸" if has_s else None)
             n = parse_numbers(title + " " + text)
-            body_after_title = text.split(title, 1)[-1] if title in text else text
+            lines = [l.strip() for l in text.splitlines() if l.strip()]
+            i0 = next((i for i, l in enumerate(lines) if re.match(r"\d{1,2}月\d{1,2}日", l) and ("便" in l or "タイラバ" in l)), -1)
+            body_lines = []
+            for l in lines[i0 + 1:]:
+                if re.match(r"\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2}", l) or l.startswith("所在地"):
+                    break
+                body_lines.append(l)
+            body_after_title = "\n".join(body_lines)
             out.append(dict(date=d.isoformat(), boat="島虎丸", vessel=vessel, trip=trip, source=href, note=None,
                             comment=clean_comment(body_after_title), top_plus=False, **n))
             time.sleep(1)
@@ -361,7 +368,7 @@ def merge(db, catches, weather_by_day, tides=None):
             for k, v in c.items():
                 if exist.get(k) is None and v is not None:
                     exist[k] = v
-            if exist.get("comment_partial") and c.get("comment"):  # 抜粋→全文に置き換え
+            if c.get("comment"):  # 本文は最新の取得結果で置き換え（抜粋→全文、抽出改善の反映）
                 exist["comment"], exist["comment_partial"] = c["comment"], False
         else:
             day["catches"].append(c)
