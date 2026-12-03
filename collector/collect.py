@@ -405,7 +405,8 @@ def merge(db, catches, weather_by_day, tides=None, currents=None):
             m = re.search(r"instagram\.com/(?:[^/]+/)?(?:p|reel)/([\w-]+)", u or "")
             return "ig:" + m.group(1) if m else u
         kf = lambda x: (x["boat"], norm(x.get("source"))) if any(t in (x.get("source") or "") for t in ("/blog/", "instagram.com/")) else (x["boat"], x.get("vessel"), x["trip"], x.get("source"))
-        exist = next((x for x in day["catches"] if kf(x) == kf(c)), None) or next(
+        exist = next((x for x in day["catches"] if kf(x) == kf(c)
+                      or norm(c.get("source")) in {norm(u) for u in x.get("alt_sources", [])}), None) or next(
             (x for x in day["catches"] if x["boat"] == c["boat"] and c.get("top") is not None
              and (x.get("top"), x.get("total")) == (c.get("top"), c.get("total"))), None)
         if exist:  # 手入力の値は残し、空欄だけ埋める
@@ -435,19 +436,80 @@ def purge_moved_sheet_rows(db):
         rows = sheet_catches(dt.date(2000, 1, 1), dt.date(2100, 1, 1))
     except Exception as e:
         print("シート再確認: 失敗", e, file=sys.stderr); return
-    where = {_ig_code(r["source"]): r["date"] for r in rows if _ig_code(r["source"])}
+    where = {}
+    for r in rows:
+        if _ig_code(r["source"]):
+            where.setdefault(_ig_code(r["source"]), set()).add(r["date"])
     removed = 0
     for date, day in db["days"].items():
         keep = []
         for c in day["catches"]:
             code = _ig_code(c.get("source"))
-            if code in where and where[code] != date:
+            if code in where and date not in where[code] and not c.get("alt_sources"):
                 removed += 1
                 continue
             keep.append(c)
         day["catches"] = keep
     if removed:
         print(f"シートで日付が直された {removed} 件を古い日付から削除")
+
+
+def _trip_key(trip: str) -> str:
+    t = trip or ""
+    return "夕" if "夕" in t else ("午後" if "午後" in t else "午前")
+
+
+def _src_type(u: str) -> str:
+    u = u or ""
+    return "ig" if "instagram.com" in u else ("hp" if "/blog/" in u or "staygold" in u or "ebisumaru" in u else ("chowari" if "chowari" in u else "other"))
+
+
+def reconcile_same_trips(db):
+    """同じ日・同じ船・同じ時間帯の便が、HPとInstagram（Muse）など複数の取得元から入っていたら1件にまとめる"""
+    merged = 0
+    for date, day in db["days"].items():
+        groups = {}
+        for c in day["catches"]:
+            groups.setdefault((c["boat"], _trip_key(c.get("trip"))), []).append(c)
+        out = []
+        for (boat, tk), lst in groups.items():
+            by_type = {}
+            for c in lst:
+                by_type.setdefault(_src_type(c.get("source")), []).append(c)
+            if len(by_type) < 2:
+                out += lst
+                continue
+            order = ["hp", "chowari", "ig", "other"]
+            base_t = max(by_type, key=lambda t: (len(by_type[t]), -order.index(t)))
+            base = list(by_type[base_t])
+            for t, others in by_type.items():
+                if t == base_t:
+                    continue
+                used = set()
+                for o in others:
+                    tgt = next((b for i, b in enumerate(base) if i not in used and o.get("top") is not None and b.get("top") == o.get("top")), None)
+                    if tgt is None:
+                        tgt = next((b for i, b in enumerate(base) if i not in used and b.get("top") is None), None)
+                    if tgt is None:
+                        tgt = next((b for i, b in enumerate(base) if i not in used), None)
+                    if tgt is None:  # 取得元の側にしかない便
+                        base.append(o); used.add(len(base) - 1)
+                        continue
+                    used.add(base.index(tgt))
+                    for k in ("top", "total", "people", "max_cm"):
+                        if tgt.get(k) is None and o.get(k) is not None:
+                            tgt[k] = o[k]
+                    if not tgt.get("comment") and o.get("comment"):
+                        tgt["comment"] = o["comment"]
+                    alts = tgt.setdefault("alt_sources", [])
+                    for u in [o.get("source")] + o.get("alt_sources", []):
+                        if u and u not in alts and u != tgt.get("source"):
+                            alts.append(u)
+                    merged += 1
+            out += base
+        day["catches"] = out
+    if merged:
+        print(f"複数の取得元に載っていた便を {merged} 件まとめた")
 
 
 def month_range(ym: str, today: dt.date):
@@ -483,6 +545,7 @@ def main():
         print(f"=== {start} 〜 {end} ===")
         collect_range(db, seen, start, end, today, a.skip_catches)
     purge_moved_sheet_rows(db)
+    reconcile_same_trips(db)
     merge(db, [], {})  # 状態（釣果あり/荒天/情報なし）を付け直す
     save(db, seen)
 
