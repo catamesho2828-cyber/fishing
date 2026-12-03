@@ -1,0 +1,29 @@
+name: 毎日の釣果収集
+on:
+  schedule:
+    - cron: "0 13 * * *"   # 毎日 22:00（日本時間）。Museのシート追記(20:00)の後
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "まとめて収集する月 (例 2026-11)。空なら昨日と今日"
+        required: false
+permissions:
+  contents: write
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt && python -m playwright install --with-deps chromium
+      - env:
+          SHEET_CSV_URL: ${{ secrets.SHEET_CSV_URL }}
+        run: python collector/collect.py ${{ github.event.inputs.month && format('--month {0}', github.event.inputs.month) || '' }}
+      - name: commit
+        run: |
+          git config user.name "tairaba-bot"
+          git config user.email "tairaba-bot@users.noreply.github.com"
+          git add data/
+          git diff --cached --quiet || git commit -m "data: $(TZ=Asia/Tokyo date +%F)"
+          git push

@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>明石タイラバ釣果カレンダー</title>
+<style>
+:root{
+  --page:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink2:#666666; --line:#e4e4e4;
+  --wind:#257de0; --gust:#f47230; --wave:#00b894; --tide:#257de0;
+  --s0:#f1f1f1; --s1:#cce3fd; --s2:#84b9f3; --s3:#338ced; --s4:#1b64be; --s5:#0e3d7e;
+  --bad:#d9534f; --accent:#257de0;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --line:#333;
+    --wind:#338ced; --gust:#e76624; --wave:#00a888; --tide:#338ced;
+    --s0:#242424; --s1:#0e3d7e; --s2:#1757ac; --s3:#2370cd; --s4:#519ced; --s5:#9dc8f7;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;font-size:15px}
+header{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 14px;background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;flex:1 1 auto}
+button{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:6px 10px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.wrap{max-width:860px;margin:0 auto;padding:12px}
+.monthbar{display:flex;align-items:center;justify-content:space-between;margin:4px 0 10px}
+.monthbar h2{margin:0;font-size:20px}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.dow{font-size:12px;color:var(--ink2);text-align:center;padding:2px 0}
+.dow.sun{color:#c0392b}.dow.sat{color:#2c6fbf}
+.cell{position:relative;min-height:74px;border-radius:8px;background:var(--s0);padding:4px 5px;cursor:pointer;border:2px solid transparent;display:flex;flex-direction:column;gap:1px;overflow:hidden}
+.cell.empty{background:transparent;cursor:default}
+.cell.sel{border-color:var(--ink)}
+.cell .d{font-size:12px;font-weight:600}
+.cell .top{display:flex;justify-content:space-between;align-items:center}
+.cell .wx{font-size:13px;line-height:1}
+.cell .big{font-size:18px;font-weight:700;line-height:1.1;margin-top:auto}
+.cell .sm{font-size:10px;line-height:1.2}
+.cell.dark{color:#fff}
+.cell.bad{background:repeating-linear-gradient(45deg,var(--s0),var(--s0) 5px,transparent 5px,transparent 10px);outline:1px dashed var(--bad);outline-offset:-1px}
+.cell.bad .sm{color:var(--bad);font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;color:var(--ink2);margin:10px 0}
+.legend i{display:inline-block;width:16px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:3px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:14px}
+.panel h3{margin:0 0 6px;font-size:17px}
+.kv{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;margin:4px 0 8px}
+.kv b{font-size:16px}
+.note{font-size:12px;color:var(--ink2)}
+.msg{padding:10px;border-radius:8px;background:var(--s0);font-weight:600;margin:6px 0}
+.msg.bad{color:var(--bad)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:5px 4px;text-align:left;vertical-align:top}
+th{color:var(--ink2);font-weight:500;font-size:11px;white-space:nowrap}
+td.n{white-space:nowrap}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+.boat{margin:10px 0 4px;font-weight:700}
+tr.cmt td{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.6;color:var(--ink);background:var(--s0);border-radius:4px;padding:6px 8px}
+.cell .tn{font-size:10px;opacity:.8;line-height:1.2}
+a{color:var(--accent)}
+.chart{position:relative}
+.chart svg{display:block;width:100%;height:auto}
+.tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 7px;font-size:12px;box-shadow:0 2px 6px rgba(0,0,0,.15);display:none;white-space:nowrap}
+.clegend{display:flex;gap:12px;font-size:12px;color:var(--ink2);margin:4px 0}
+.clegend span::before{content:"";display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:4px;vertical-align:3px;background:var(--c)}
+details{margin-top:8px}
+summary{cursor:pointer;color:var(--ink2);font-size:13px}
+.settings input{width:100%;font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
+#status{font-size:12px;color:var(--ink2);width:100%}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎣 明石タイラバ釣果</h1>
+  <button class="primary" id="syncBtn">⟳ データ同期</button>
+  <button id="saveBtn">PCに保存</button>
+  <div id="status"></div>
+</header>
+<div class="wrap">
+  <div class="monthbar">
+    <button id="prev">◀</button><h2 id="mtitle"></h2><button id="next">▶</button>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="legend" id="legend"></div>
+  <div class="panel" id="detail"><div class="note">日付をタップすると、その日の釣果・コメント・天気・潮が出ます。</div></div>
+  <details class="settings">
+    <summary>設定（同期元URL）</summary>
+    <p class="note">GitHubに置いた db.json の raw URL。例: https://raw.githubusercontent.com/ユーザー名/akashi-tairaba/main/data/db.json</p>
+    <input id="remoteUrl" placeholder="https://raw.githubusercontent.com/.../data/db.json">
+  </details>
+  <p class="note">セルの数字＝その日の各便「竿頭」枚数の平均、💨＝最大瞬間風速(m/s)。平均枚数は船中合計と人数の両方が書かれた便のみ計算。風は気象庁の観測値、波は推計値です。</p>
+</div>
+<script src="data/db.js"></script>
+<script>
+const EMBEDDED_DB = /*__DB__*/null;
+const LS_DB = "tairaba_db", LS_URL = "tairaba_remote";
+const BINS = [[0,"--s0","なし"],[1,"--s1","1〜4"],[5,"--s2","5〜8"],[9,"--s3","9〜11"],[12,"--s4","12〜14"],[15,"--s5","15〜"]];
+let DB = null, cur = null, selDate = null;
+const $ = id => document.getElementById(id);
+const status = t => $("status").textContent = t;
+
+function loadLocal(){ try{ return JSON.parse(localStorage.getItem(LS_DB)||"null"); }catch(e){ return null; } }
+function saveLocal(db){ try{ localStorage.setItem(LS_DB, JSON.stringify(db)); }catch(e){} }
+function newer(a,b){ if(!a) return b; if(!b) return a; return (a.updated||"") >= (b.updated||"") ? a : b; }
+
+async function init(){
+  if(EMBEDDED_DB){ ["syncBtn","saveBtn"].forEach(i=>$(i).style.display="none"); document.querySelector(".settings").style.display="none"; }
+  let db = newer(newer(EMBEDDED_DB, window.DB_JS || null), loadLocal());
+  if(!EMBEDDED_DB){ try{ const r = await fetch("data/db.json",{cache:"no-store"}); if(r.ok) db = newer(await r.json(), db); }catch(e){} }
+  try{ $("remoteUrl").value = localStorage.getItem(LS_URL) || ""; }catch(e){}
+  if(!db){ status("データがありません。「データ同期」を押してください。"); return; }
+  setDB(db);
+  const ds = Object.keys(DB.days).sort();
+  const last = ds[ds.length-1];
+  cur = {y:+last.slice(0,4), m:+last.slice(5,7)};
+  render();
+}
+function setDB(db){ DB = db; status("最終更新: " + (db.updated||"").replace("T"," ").slice(0,16)); }
+
+$("remoteUrl").addEventListener("change", e => { try{ localStorage.setItem(LS_URL, e.target.value.trim()); }catch(_){} });
+$("syncBtn").onclick = async () => {
+  const url = $("remoteUrl").value.trim();
+  if(!url){ status("設定に同期元URLを入れてください（下の「設定」）。"); $("remoteUrl").focus(); return; }
+  status("同期中…");
+  try{
+    const r = await fetch(url + (url.includes("?")?"&":"?") + "t=" + Date.now(), {cache:"no-store"});
+    if(!r.ok) throw new Error(r.status);
+    const db = await r.json(); saveLocal(db); setDB(db); render();
+    status("同期しました（" + Object.keys(db.days).length + "日分）　最終更新: " + (db.updated||"").replace("T"," ").slice(0,16));
+  }catch(e){ status("同期に失敗しました: " + e.message); }
+};
+$("saveBtn").onclick = () => {
+  if(!DB) return;
+  const blob = new Blob([JSON.stringify(DB,null,1)],{type:"application/json"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = "akashi_tairaba_db_" + (DB.updated||"").slice(0,10) + ".json"; a.click();
+};
+$("prev").onclick = () => { cur.m--; if(cur.m<1){cur.m=12;cur.y--;} selDate=null; render(); };
+$("next").onclick = () => { cur.m++; if(cur.m>12){cur.m=1;cur.y++;} selDate=null; render(); };
+
+function wxIcon(sky){ if(!sky) return ""; const f = sky[0]; return f==="晴"?"☀️":f==="曇"?"☁️":f==="雨"?"☂️":f==="雪"?"❄️":"🌤"; }
+function dayStats(day){
+  const tops = day.catches.filter(c=>c.top!=null).map(c=>c.top);
+  const avgs = day.catches.filter(c=>c.total!=null && c.people).map(c=>c.total/c.people);
+  const boats = new Set(day.catches.map(c=>c.boat));
+  return { topAvg: tops.length? tops.reduce((a,b)=>a+b,0)/tops.length : null,
+           avg: avgs.length? avgs.reduce((a,b)=>a+b,0)/avgs.length : null, boats: boats.size };
+}
+function binOf(v){ let b = BINS[0]; for(const x of BINS) if(v!=null && v>=x[0]) b = x; return b; }
+
+function render(){
+  $("mtitle").textContent = `${cur.y}年${cur.m}月`;
+  const g = $("grid"); g.innerHTML = "";
+  ["日","月","火","水","木","金","土"].forEach((w,i)=>{ const e=document.createElement("div"); e.className="dow"+(i==0?" sun":i==6?" sat":""); e.textContent=w; g.appendChild(e); });
+  const first = new Date(cur.y, cur.m-1, 1).getDay(), n = new Date(cur.y, cur.m, 0).getDate();
+  for(let i=0;i<first;i++){ const e=document.createElement("div"); e.className="cell empty"; g.appendChild(e); }
+  for(let d=1; d<=n; d++){
+    const key = `${cur.y}-${String(cur.m).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+    const day = DB.days[key]; const e = document.createElement("div"); e.className="cell";
+    let inner = `<div class="top"><span class="d">${d}</span><span class="wx">${day?wxIcon(day.weather&&day.weather.sky):""}</span></div>${day&&day.tide?`<span class="tn">${esc(day.tide.name)}</span>`:""}`;
+    if(day){
+      if(day.status==="bad_weather"){ e.classList.add("bad"); inner += `<span class="sm" style="margin-top:auto">荒天</span>`; }
+      else if(day.catches.length){
+        const s = dayStats(day), b = binOf(s.topAvg);
+        e.style.background = `var(${s.topAvg!=null?b[1]:"--s0"})`;
+        if(s.topAvg!=null && s.topAvg>=9) e.classList.add("dark");
+        inner += s.topAvg!=null ? `<span class="big">${Math.round(s.topAvg*10)/10}</span><span class="sm">${s.boats}隻</span>`
+                                : `<span class="sm" style="margin-top:auto">出船</span>`;
+        if(s.avg!=null) inner += `<span class="sm">平均${s.avg.toFixed(1)}</span>`;
+      }
+      if(day.weather && day.weather.gust_max!=null) inner += `<span class="sm" style="opacity:.75">💨${Math.round(day.weather.gust_max)}</span>`;
+    }
+    e.innerHTML = inner; e.title = key;
+    if(key===selDate) e.classList.add("sel");
+    e.onclick = () => { selDate = key; render(); };
+    g.appendChild(e);
+  }
+  $("legend").innerHTML = "竿頭平均(枚): " + BINS.map(b=>`<span><i style="background:var(${b[1]})"></i>${b[2]}</span>`).join("") +
+    `<span><i style="background:repeating-linear-gradient(45deg,var(--s0),var(--s0) 3px,transparent 3px,transparent 6px);outline:1px dashed var(--bad)"></i>荒天</span>`;
+  renderDetail();
+}
+
+const esc = s => String(s??"").replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function renderDetail(){
+  const p = $("detail");
+  if(!selDate){ p.innerHTML = `<div class="note">日付をタップすると、その日の釣果・コメント・天気・潮が出ます。</div>`; return; }
+  const day = DB.days[selDate];
+  const [y,m,d] = selDate.split("-").map(Number);
+  const wd = "日月火水木金土"[new Date(y,m-1,d).getDay()];
+  let h = `<h3>${m}月${d}日（${wd}）</h3>`;
+  if(!day){ p.innerHTML = h + `<div class="note">データなし</div>`; return; }
+  const w = day.weather || {}, td = day.tide || null, hr = w.hourly || null;
+  const hours = hr ? hr.hour : Array.from({length:24},(_,i)=>i+1);
+  const waveArr = hr && hr.wave ? hr.wave : Array(24).fill(null);
+  const waves = waveArr.filter(v=>v!=null);
+  h += `<div class="kv"><span>${wxIcon(w.sky)} <b>${esc(w.sky||"-")}</b></span><span>平均風速 <b>${w.wind_avg??"-"}</b> m/s</span><span>最大瞬間 <b>${w.gust_max??"-"}</b> m/s</span>`;
+  if(waves.length) h += `<span>最大波高 <b>${Math.max(...waves).toFixed(1)}</b> m</span>`;
+  h += `</div>`;
+  if(td){
+    const ev = [...td.high.map(e=>({...e,k:"満潮"})), ...td.low.map(e=>({...e,k:"干潮"}))].sort((a,b)=>a.time.localeCompare(b.time));
+    h += `<div class="kv"><span>🌙 <b>${esc(td.name)}</b>（月齢${td.moon_age}）</span>${ev.map(e=>`<span>${e.k} <b>${e.time}</b> ${e.cm}cm</span>`).join("")}</div>`;
+  }
+  if(day.status==="bad_weather") h += `<div class="msg bad">⚠️ 悪天候のため出船しませんでした（全船釣果なし＋強風からの推定）</div>`;
+  else if(!day.catches.length) h += `<div class="msg">釣果情報なし（休船・投稿なしの可能性）</div>`;
+  else {
+    const s = dayStats(day);
+    h += `<div class="kv"><span>竿頭平均 <b>${s.topAvg!=null?(Math.round(s.topAvg*10)/10)+"枚":"-"}</b></span><span>平均枚数 <b>${s.avg!=null?s.avg.toFixed(1)+"枚":"-"}</b></span><span>出船 <b>${s.boats}</b> 隻</span></div>`;
+    const byBoat = {};
+    day.catches.forEach(c => (byBoat[c.boat] = byBoat[c.boat] || []).push(c));
+    for(const [boat, list] of Object.entries(byBoat)){
+      h += `<div class="boat">🚤 ${esc(boat)}</div><table><tr><th>便</th><th>竿頭</th><th>船中</th><th>人数</th><th>平均</th><th>最大</th><th>メモ</th></tr>`;
+      for(const c of list){
+        const avg = c.total!=null && c.people ? (c.total/c.people).toFixed(1) : "-";
+        h += `<tr><td>${esc(c.trip)}${c.vessel&&c.vessel!==boat?`<br><span class="note">${esc(c.vessel)}</span>`:""}</td>
+          <td class="n">${c.top!=null?c.top+(c.top_plus?"+":"")+"枚":"-"}</td><td class="n">${c.total??"-"}</td><td class="n">${c.people??"-"}</td>
+          <td class="n">${avg}</td><td class="n">${c.max_cm!=null?c.max_cm+"cm":"-"}</td>
+          <td>${esc(c.note||"")} ${c.source?`<a href="${esc(c.source)}" target="_blank" rel="noopener">元記事</a>`:""}</td></tr>`;
+        h += `<tr class="cmt"><td colspan="7">💬 ${c.comment?esc(c.comment)+(c.comment_partial?'<br><span class="note">（抜粋。全文はクラウドの初回実行で取り込み）</span>':''):'<span class="note">本文未取得（クラウドの初回実行で全文を取り込みます）</span>'}</td></tr>`;
+      }
+      h += `</table>`;
+    }
+  }
+  h += `<h3 style="margin-top:14px">風（1時間ごと）</h3><div class="clegend"><span style="--c:var(--wind)">平均風速</span><span style="--c:var(--gust)">最大瞬間風速</span></div><div class="chart" id="cw"></div>`;
+  h += `<h3 style="margin-top:12px">波の高さ（1時間ごと）</h3><div class="chart" id="cv"></div>`;
+  h += `<h3 style="margin-top:12px">潮位（1時間ごと・明石）</h3><div class="chart" id="ct"></div>`;
+  h += `<details><summary>1時間ごとの数値表</summary><table><tr><th>時</th><th>平均風速</th><th>最大瞬間</th><th>波高</th><th>潮位</th></tr>`;
+  hours.forEach((hh,i)=>{ const f=(a,d)=>a&&a[i]!=null?(+a[i]).toFixed(d):"-";
+    h += `<tr><td>${hh}時</td><td class="n">${f(hr&&hr.wind,1)}</td><td class="n">${f(hr&&hr.gust,1)}</td><td class="n">${f(waveArr,1)}</td><td class="n">${f(td&&td.hourly,0)}</td></tr>`; });
+  h += `</table></details><p class="note">風: ${esc(w.source||"")}（各時刻までの10分平均／その1時間の最大瞬間）　波: Open-Meteo（推計）　潮: ${esc(td?td.source:"気象庁 潮位表")}（cm, 潮位表基準面）</p>`;
+  p.innerHTML = h;
+  const grp = [];
+  grp.push(lineChart($("cw"), hours, [{name:"平均風速",v:hr?hr.wind:Array(24).fill(null),c:"--wind"},{name:"最大瞬間",v:hr?hr.gust:Array(24).fill(null),c:"--gust"}], {unit:"m/s", step:5, dec:1, empty:"風データなし"}, grp));
+  grp.push(lineChart($("cv"), hours, [{name:"波高",v:waveArr,c:"--wave"}], {unit:"m", step:0.5, dec:1, empty:"波高データ待ち（クラウドの初回実行で入ります）"}, grp));
+  grp.push(lineChart($("ct"), hours, [{name:"潮位",v:td?td.hourly:Array(24).fill(null),c:"--tide"}], {unit:"cm", step:50, dec:0, neg:true, empty:"潮汐データなし"}, grp));
+}
+
+function lineChart(el, xs, series, o, grp){
+  const W=640,H=170,L=38,R=10,T=12,B=24;
+  const all = series.flatMap(s=>s.v).filter(v=>v!=null);
+  const mx = all.length ? Math.max(...all) : o.step*2, mn = all.length ? Math.min(...all) : 0;
+  const tick = o.step * (mx - Math.min(0,mn) > o.step*6 ? 2 : 1);
+  const max = Math.max(tick*2, Math.ceil(mx/tick)*tick), min = o.neg ? Math.min(0, Math.floor(mn/tick)*tick) : 0;
+  const steps = Math.round((max-min)/tick);
+  const x = i => L + (W-L-R)*i/(xs.length-1), y = v => T + (H-T-B)*(1 - (v-min)/(max-min));
+  const cs = getComputedStyle(document.documentElement), col = n => cs.getPropertyValue(n).trim();
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${series.map(z=>z.name).join("と")}の時間推移">`;
+  for(let k=0;k<=steps;k++){ const v = min + tick*k;
+    s += `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="${col("--line")}" stroke-width="1"/>`;
+    s += `<text x="${L-4}" y="${y(v)+4}" font-size="11" text-anchor="end" fill="${col("--ink2")}">${+v.toFixed(1)}</text>`; }
+  xs.forEach((hr,i)=>{ if(hr%3===0) s += `<text x="${x(i)}" y="${H-6}" font-size="11" text-anchor="middle" fill="${col("--ink2")}">${hr}時</text>`; });
+  s += `<text x="${L}" y="${T-2}" font-size="10" fill="${col("--ink2")}">${o.unit}</text>`;
+  for(const sr of series){
+    let d = "", pen = false; sr.v.forEach((v,i)=>{ if(v==null){ pen=false; return; } d += (pen?"L":"M") + x(i).toFixed(1) + " " + y(v).toFixed(1); pen = true; });
+    s += `<path d="${d}" fill="none" stroke="${col(sr.c)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }
+  if(!all.length) s += `<text x="${(L+W-R)/2}" y="${(T+H-B)/2+4}" font-size="13" text-anchor="middle" fill="${col("--ink2")}">${o.empty}</text>`;
+  s += `<line class="xh" x1="0" x2="0" y1="${T}" y2="${H-B}" stroke="${col("--ink2")}" stroke-width="1" visibility="hidden"/>`;
+  s += series.map((sr,j)=>`<circle class="dot${j}" r="4" fill="${col(sr.c)}" stroke="${col("--surface")}" stroke-width="2" visibility="hidden"/>`).join("");
+  s += `<rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent"/></svg><div class="tip"></div>`;
+  el.innerHTML = s;
+  const svg = el.querySelector("svg"), tip = el.querySelector(".tip"), xh = svg.querySelector(".xh");
+  const show = i => {
+    const r = svg.getBoundingClientRect();
+    xh.setAttribute("x1",x(i)); xh.setAttribute("x2",x(i)); xh.setAttribute("visibility","visible");
+    series.forEach((sr,j)=>{ const c = svg.querySelector(".dot"+j); if(sr.v[i]==null){c.setAttribute("visibility","hidden");return;}
+      c.setAttribute("cx",x(i)); c.setAttribute("cy",y(sr.v[i])); c.setAttribute("visibility","visible"); });
+    tip.innerHTML = `<b>${xs[i]}時</b> ` + series.map(sr=>`${series.length>1?sr.name+" ":""}${sr.v[i]!=null?(+sr.v[i]).toFixed(o.dec)+o.unit:"-"}`).join(" / ");
+    tip.style.display="block"; const left = x(i)*r.width/W; tip.style.left = Math.min(r.width-170, Math.max(0,left+8)) + "px"; tip.style.top = "0px";
+  };
+  const hide = () => { tip.style.display="none"; xh.setAttribute("visibility","hidden"); series.forEach((_,j)=>svg.querySelector(".dot"+j).setAttribute("visibility","hidden")); };
+  const idx = ev => { const r = svg.getBoundingClientRect(), px = ((ev.touches?ev.touches[0].clientX:ev.clientX) - r.left) * W / r.width;
+    return Math.max(0, Math.min(xs.length-1, Math.round((px-L)/(W-L-R)*(xs.length-1)))); };
+  const move = ev => { const i = idx(ev); grp.forEach(g=>g.show(i)); };
+  svg.addEventListener("mousemove", move); svg.addEventListener("touchmove", move, {passive:true}); svg.addEventListener("touchstart", move, {passive:true});
+  svg.addEventListener("mouseleave", () => grp.forEach(g=>g.hide()));
+  return {show, hide};
+}
+
+init();
+</script>
+</body>
+</html>

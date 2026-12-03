@@ -1,0 +1,451 @@
+"""明石タイラバ釣果 自動収集スクリプト（GitHub Actions で毎日実行）
+
+使い方:
+  python collector/collect.py                # 昨日と今日を収集
+  python collector/collect.py --month 2026-11  # 1か月分を収集（気象・波の後埋め用）
+
+出力: data/db.json（既存データとマージ。手入力分は消さない）
+"""
+from __future__ import annotations
+import argparse, datetime as dt, hashlib, io, json, os, pathlib, re, sys, time, unicodedata
+
+import requests
+from bs4 import BeautifulSoup
+import pandas as pd
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import tide as tidemod
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DB_PATH = ROOT / "data" / "db.json"
+SEEN_PATH = ROOT / "data" / "seen_posts.json"
+JST = dt.timezone(dt.timedelta(hours=9))
+UA = {"User-Agent": "Mozilla/5.0 (akashi-tairaba-db; personal use)"}
+
+# 気象庁 神戸（兵庫県 prec_no=63, block_no=47770）
+JMA = dict(prec_no=63, block_no=47770, name="気象庁 神戸")
+# 波: Open-Meteo Marine（明石海峡の西側の海上点。nullなら次の候補）
+WAVE_POINTS = [(34.60, 134.95), (34.55, 134.95), (34.50, 135.00)]
+# Instagramは利用規約で自動収集が禁止されているため既定でオフ
+USE_INSTAGRAM_DIRECT = False
+BAD_GUST = 13.0   # 5〜15時の最大瞬間風速(m/s)がこれ以上 & 釣果ゼロ → 悪天候扱い
+
+TAIRABA_WORDS = ("タイラバ", "鯛ラバ", "たいらば", "tairaba", "タイラ")
+NOT_TAIRABA = ("タコ便", "タチウオ", "太刀魚", "フグ", "カワハギ", "ジギング便", "ティップラン", "テンヤ", "イカ便", "メバル", "ガシラ")
+
+
+def get(url, **kw):
+    for i in range(3):
+        try:
+            r = requests.get(url, headers=UA, timeout=30, **kw)
+            r.raise_for_status()
+            r.encoding = r.apparent_encoding or r.encoding
+            return r
+        except Exception as e:
+            print("  retry", i, url, e, file=sys.stderr)
+            time.sleep(3 * (i + 1))
+    raise RuntimeError(f"fetch failed: {url}")
+
+
+# ---------- 文章から数値を抜く ----------
+def num(pat, text, cast=int):
+    m = re.search(pat, text, re.I)
+    return cast(m.group(1)) if m else None
+
+def parse_numbers(text: str) -> dict:
+    t = unicodedata.normalize("NFKC", text)
+    top = num(r"(?:トップ|TOP|竿頭|ﾄｯﾌﾟ)\s*(?:は|様)?\s*(\d{1,3})\s*(?:枚|匹|尾)", t)
+    if top is None and re.search(r"(トップ|TOP|竿頭).{0,6}つ抜け", t, re.I):
+        top = 10
+    total = num(r"船中\s*(?:合計)?\s*(\d{1,4})\s*(?:枚|匹|尾)", t) or num(r"(?:鯛|真鯛|マダイ)\s*(\d{1,4})\s*枚", t)
+    people = num(r"(\d{1,2})\s*(?:名様|名|人)(?:で|乗船|乗り)", t)
+    sizes = [float(x) for x in re.findall(r"(\d{2}(?:\.\d)?)\s*(?:cm|センチ|㎝)", t, re.I)]
+    sizes = [s for s in sizes if 20 <= s <= 110]
+    return dict(top=top, total=total, people=people, max_cm=max(sizes) if sizes else None)
+
+def is_tairaba(text: str) -> bool:
+    if any(w.lower() in text.lower() for w in TAIRABA_WORDS):
+        return True
+    return False
+
+def clean_comment(text: str) -> str | None:
+    """記事本文を全文保存（改行は残し、サイトの定型部分だけ切る）"""
+    t = unicodedata.normalize("NFKC", text or "")
+    t = re.sub(r"[ \t\u3000]+", " ", t)
+    t = re.sub(r"\n\s*\n+", "\n", t).strip()
+    for stop in ("受付時間", "カテゴリ", "アーカイブ", "続きを表示", "このブログの人気記事", "ご予約は", "Copyright"):
+        i = t.find(stop)
+        if i > 5:
+            t = t[:i]
+    t = t.strip()
+    return t or None
+
+
+def find_date(text: str, year: int) -> dt.date | None:
+    m = re.search(r"(20\d\d)[./年-](\d{1,2})[./月-](\d{1,2})", text)
+    if m:
+        return dt.date(int(m[1]), int(m[2]), int(m[3]))
+    m = re.search(r"(\d{1,2})\s*[月/]\s*(\d{1,2})\s*日?", text)
+    if m and 1 <= int(m[1]) <= 12 and 1 <= int(m[2]) <= 31:
+        try:
+            return dt.date(year, int(m[1]), int(m[2]))
+        except ValueError:
+            return None
+    return None
+
+
+# ---------- 船ごとの収集 ----------
+def shimatoramaru(start: dt.date, end: dt.date) -> list[dict]:
+    """島虎丸HP 最新情報一覧 → 各記事。タイトル例: 11月26日タイラバ午前便(島虎丸🟥テント)"""
+    out, page = [], 1
+    while page <= 30:
+        url = "https://shimatoramaru.com/topics.html" + (f"?paginate={page}" if page > 1 else "")
+        soup = BeautifulSoup(get(url).text, "html.parser")
+        links = [(a.get_text(" ", strip=True), requests.compat.urljoin(url, a["href"]))
+                 for a in soup.select("a[href]") if re.search(r"/blog/\d+\.html", a["href"])]
+        if not links:
+            break
+        oldest = None
+        for title, href in dict.fromkeys(links):
+            d = find_date(title, end.year)
+            if d and d > end + dt.timedelta(days=1):  # 年またぎ
+                d = d.replace(year=d.year - 1)
+            if not d:
+                continue
+            oldest = d if oldest is None or d < oldest else oldest
+            if not (start <= d <= end) or "タイラバ" not in title:
+                continue
+            body = BeautifulSoup(get(href).text, "html.parser")
+            main = body.select_one("article, .blog, .post, main") or body
+            text = main.get_text("\n", strip=True)
+            trip = next((t for t in ("午前便", "午後便", "早朝便", "夕マズメ", "チャーター") if t in title), "便")
+            has_s, has_w = "島虎丸" in title, "清和丸" in title
+            vessel = ("島虎丸・清和丸" if has_s and has_w else
+                      "清和丸（島虎丸2号艇）" if has_w else "島虎丸" if has_s else None)
+            n = parse_numbers(title + " " + text)
+            body_after_title = text.split(title, 1)[-1] if title in text else text
+            out.append(dict(date=d.isoformat(), boat="島虎丸", vessel=vessel, trip=trip, source=href, note=None,
+                            comment=clean_comment(body_after_title), top_plus=False, **n))
+            time.sleep(1)
+        if oldest and oldest < start:
+            break
+        page += 1
+    return out
+
+
+def murayoshimaru(start: dt.date, end: dt.date) -> list[dict]:
+    """釣割の村由丸 釣果ページ（直近分）。本命はInstagram(@murayoshimaru)だが匿名取得不可のため。"""
+    url = "https://www.chowari.jp/ship/01373/catch/"
+    text = BeautifulSoup(get(url).text, "html.parser").get_text(" ", strip=True)
+    out = []
+    for seg in text.split("釣行日：")[1:]:
+        m = re.match(r"\s*(20\d\d)年(\d{1,2})月(\d{1,2})日", seg)
+        if not m:
+            continue
+        d = dt.date(int(m[1]), int(m[2]), int(m[3]))
+        seg = seg.split("続きを表示")[0] if "続きを表示" in seg[:3000] else seg[:3000]
+        head = seg[:120]
+        if not (start <= d <= end) or not is_tairaba(head):
+            continue
+        n = parse_numbers(seg)
+        if n["top"] is None:
+            n["top"] = num(r"竿頭\s*(\d{1,3})\s*匹", seg)
+        trip = next((t for t in ("早朝便", "朝便", "午後便", "夕マズメ") if t in head), "タイラバ便")
+        body = re.sub(r"^.*?(?:タイラバ|鯛ラバ)[^。]*?便。?", "", seg, count=1)
+        out.append(dict(date=d.isoformat(), boat="村由丸", vessel=None, trip=trip, source=url, note=None,
+                        comment=clean_comment(body), top_plus=False, **n))
+    return out
+
+
+def instagram_profile(boat: str, user: str, today: dt.date) -> list[dict]:
+    """Instagramの公開プロフィール（未ログインで見える最新12件程度）→各投稿ページの本文。
+    クラウドからはブロックされることがある（その場合は例外→呼び出し側でHP埋め込みに切替）。"""
+    from playwright.sync_api import sync_playwright
+    out = []
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page(user_agent=UA["User-Agent"], locale="ja-JP")
+        pg.goto(f"https://www.instagram.com/{user}/", wait_until="domcontentloaded", timeout=60000)
+        pg.wait_for_timeout(4000)
+        links = pg.eval_on_selector_all("a[href*='/p/'],a[href*='/reel/']", "els => [...new Set(els.map(e => e.getAttribute('href')))]")
+        links = [l for l in links if l.startswith(f"/{user}/") or l.startswith("/p/") or l.startswith("/reel/")]
+        if not links:
+            b.close()
+            raise RuntimeError("Instagram: 投稿一覧が見えない（ログイン要求/ブロック）")
+        for href in links[:15]:
+            url = "https://www.instagram.com" + href
+            pg.goto(url, wait_until="domcontentloaded", timeout=60000)
+            pg.wait_for_timeout(1500)
+            desc = pg.eval_on_selector("meta[property='og:description']", "e => e.content") if pg.query_selector("meta[property='og:description']") else ""
+            m = re.match(r'\s*([A-Z][a-z]+ \d{1,2}, \d{4})[^:]*?: "(.*)"\.?\s*$', desc or "", re.S)
+            if not m:
+                continue
+            posted = dt.datetime.strptime(m[1], "%B %d, %Y").date()
+            cap = m[2]
+            if not is_tairaba(cap):
+                continue
+            n = parse_numbers(cap)
+            if n["top"] is None and n["total"] is None and not re.search(r"釣果|ツヌケ|つ抜け|安打|トップ|竿頭", cap):
+                continue  # お知らせ等
+            d = find_date(cap, posted.year) or posted
+            if d > today:
+                d = d.replace(year=d.year - 1)
+            if n["top"] is None and re.search(r"ツヌケ|つ抜け", cap):
+                n["top"] = 10
+            trip = next((t for t in ("早朝便", "朝便", "午後便", "夕マズメ", "イベント") if t in cap[:120]), "タイラバ")
+            out.append(dict(date=d.isoformat(), boat=boat, vessel=None, trip=trip, source=url,
+                            note=None, comment=clean_comment(cap), top_plus=False, **n))
+            time.sleep(2)
+        b.close()
+    return out
+
+
+def instagram_embed(boat: str, hp_url: str, today: dt.date, seen: dict) -> list[dict]:
+    """船HPに埋め込まれたInstagram投稿（画像のalt=キャプション）を読む。
+    日付が書かれていない投稿は「初めて見つけた日」をその投稿の日付とみなす。"""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        pg = b.new_page(user_agent=UA["User-Agent"], locale="ja-JP")
+        pg.goto(hp_url, wait_until="networkidle", timeout=90000)
+        pg.mouse.wheel(0, 6000); pg.wait_for_timeout(4000)
+        alts = pg.eval_on_selector_all("img", "els => els.filter(e => (e.src||'').includes('cdninstagram') || (e.alt||'').length > 40).map(e => e.alt)")
+        b.close()
+    out = []
+    for cap in dict.fromkeys(a for a in alts if a and len(a) > 20):
+        h = hashlib.sha1(cap[:200].encode()).hexdigest()[:16]
+        first_seen = seen.setdefault(boat, {}).setdefault(h, today.isoformat())
+        if not is_tairaba(cap) or any(w in cap[:40] for w in NOT_TAIRABA):
+            continue
+        d = find_date(cap, today.year)
+        if d and d > today:
+            d = d.replace(year=d.year - 1)
+        d = d or dt.date.fromisoformat(first_seen)
+        n = parse_numbers(cap)
+        out.append(dict(date=d.isoformat(), boat=boat, vessel=None, trip="タイラバ", source=hp_url,
+                        note=("投稿日推定" if not find_date(cap, today.year) else None),
+                        comment=clean_comment(cap), top_plus=False, **n))
+    return out
+
+
+# ---------- Muse が書き込む Google スプレッドシート ----------
+SHEET_CSV_URL = os.environ.get("SHEET_CSV_URL", "").strip()
+BOAT_NAMES = ("島虎丸", "恵比寿丸", "村由丸", "ステイゴールド")
+
+def _num(v, cast=int):
+    m = re.search(r"\d+(?:\.\d+)?", unicodedata.normalize("NFKC", str(v or "")))
+    return cast(float(m.group())) if m else None
+
+def sheet_catches(start: dt.date, end: dt.date) -> list[dict]:
+    """列: 釣行日, 船, 便, 竿頭, 船中, 人数, 最大cm, 本文, 投稿URL, 追記日時"""
+    if not SHEET_CSV_URL:
+        print("スプレッドシート: SHEET_CSV_URL 未設定のためスキップ", file=sys.stderr)
+        return []
+    import csv
+    rows = list(csv.DictReader(io.StringIO(get(SHEET_CSV_URL).content.decode("utf-8-sig"))))
+    out = []
+    for r in rows:
+        r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
+        d = find_date(r.get("釣行日", ""), end.year)
+        if not d or not (start <= d <= end):
+            continue
+        raw_boat = unicodedata.normalize("NFKC", r.get("船", ""))
+        boat = next((b for b in BOAT_NAMES if b in raw_boat or (b == "ステイゴールド" and "stay" in raw_boat.lower())), raw_boat or "不明")
+        body = r.get("本文", "")
+        if body and not is_tairaba(body + r.get("便", "")) and re.search(r"ジギング|テンヤ|フグ|カワハギ|タコ", body[:80]):
+            continue  # 念のため（タイラバ以外が混ざった場合）
+        out.append(dict(date=d.isoformat(), boat=boat, vessel=None, trip=r.get("便") or "タイラバ",
+                        source=r.get("投稿URL") or None, note="Muse経由（Instagram）",
+                        comment=clean_comment(body), top_plus=False,
+                        top=_num(r.get("竿頭")), total=_num(r.get("船中")), people=_num(r.get("人数")),
+                        max_cm=_num(r.get("最大cm"), float)))
+    return out
+
+
+# ---------- 気象 ----------
+def _flat_cols(df):
+    return ["".join(str(x) for x in c if "Unnamed" not in str(x)) if isinstance(c, tuple) else str(c) for c in df.columns]
+
+def jma_10min(d: dt.date):
+    url = (f"https://www.data.jma.go.jp/stats/etrn/view/10min_s1.php?prec_no={JMA['prec_no']}"
+           f"&block_no={JMA['block_no']}&year={d.year}&month={d.month}&day={d.day}&view=")
+    df = pd.read_html(io.StringIO(get(url).text), attrs={"id": "tablefix1"})[0]
+    cols = _flat_cols(df)
+    wi = next(i for i, c in enumerate(cols) if "平均" in c and "風速" in c)
+    gi = next(i for i, c in enumerate(cols) if "最大瞬間" in c and "風速" in c)
+    f = lambda v: pd.to_numeric(str(v).replace(")", "").replace("]", "").strip(), errors="coerce")
+    wind = [f(df.iat[r, wi]) for r in range(len(df))]
+    gust = [f(df.iat[r, gi]) for r in range(len(df))]
+    hw, hg = [], []
+    for h in range(24):
+        rows = range(h * 6, h * 6 + 6)
+        w = wind[h * 6 + 5] if h * 6 + 5 < len(wind) else None
+        g = [gust[r] for r in rows if r < len(gust) and pd.notna(gust[r])]
+        hw.append(None if w is None or pd.isna(w) else float(w))
+        hg.append(max(g) if g else None)
+    return hw, hg
+
+def jma_daily(year: int, month: int) -> dict:
+    url = (f"https://www.data.jma.go.jp/stats/etrn/view/daily_s1.php?prec_no={JMA['prec_no']}"
+           f"&block_no={JMA['block_no']}&year={year}&month={month}&day=&view=")
+    df = pd.read_html(io.StringIO(get(url).text), attrs={"id": "tablefix1"})[0]
+    cols = _flat_cols(df)
+    ci = next(i for i, c in enumerate(cols) if "天気概況" in c and "昼" in c)
+    ai = next(i for i, c in enumerate(cols) if "平均風速" in c)
+    out = {}
+    for r in range(len(df)):
+        day = pd.to_numeric(df.iat[r, 0], errors="coerce")
+        if pd.isna(day):
+            continue
+        out[int(day)] = dict(sky=str(df.iat[r, ci]).strip() if pd.notna(df.iat[r, ci]) else None,
+                             wind_avg=pd.to_numeric(str(df.iat[r, ai]).strip(" )]"), errors="coerce"))
+    return out
+
+def waves(start: dt.date, end: dt.date) -> dict:
+    for lat, lon in WAVE_POINTS:
+        r = get("https://marine-api.open-meteo.com/v1/marine", params=dict(
+            latitude=lat, longitude=lon, hourly="wave_height", timezone="Asia/Tokyo",
+            start_date=start.isoformat(), end_date=end.isoformat()))
+        j = r.json().get("hourly", {})
+        vals = j.get("wave_height") or []
+        if any(v is not None for v in vals):
+            res = {}
+            for t, v in zip(j["time"], vals):
+                day, hh = t[:10], int(t[11:13])
+                res.setdefault(day, [None] * 24)
+                # 1〜24時表示に合わせ、h時の値は index h-1（0時は前日24時扱いにせず捨てる）
+                if hh >= 1:
+                    res[day][hh - 1] = v
+            return res
+    return {}
+
+
+# ---------- マージ ----------
+def load_json(p, default):
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else default
+
+def merge(db, catches, weather_by_day, tides=None):
+    for date, t in (tides or {}).items():
+        db["days"].setdefault(date, {"weather": None, "catches": [], "status": "no_info"})["tide"] = t
+    for date, w in weather_by_day.items():
+        day = db["days"].setdefault(date, {"weather": None, "catches": [], "status": "no_info"})
+        old = day.get("weather") or {}
+        if w.get("hourly", {}).get("wave") is None and old.get("hourly", {}).get("wave"):
+            w["hourly"]["wave"] = old["hourly"]["wave"]
+        day["weather"] = {**old, **{k: v for k, v in w.items() if v is not None}}
+    for c in catches:
+        date = c.pop("date")
+        day = db["days"].setdefault(date, {"weather": None, "catches": [], "status": "no_info"})
+        def norm(u):  # Instagramは /ユーザー名/p/ID/ と /p/ID/ を同一視
+            m = re.search(r"instagram\.com/(?:[^/]+/)?(?:p|reel)/([\w-]+)", u or "")
+            return "ig:" + m.group(1) if m else u
+        kf = lambda x: (x["boat"], norm(x.get("source"))) if any(t in (x.get("source") or "") for t in ("/blog/", "instagram.com/")) else (x["boat"], x.get("vessel"), x["trip"], x.get("source"))
+        exist = next((x for x in day["catches"] if kf(x) == kf(c)), None) or next(
+            (x for x in day["catches"] if x["boat"] == c["boat"] and c.get("top") is not None
+             and (x.get("top"), x.get("total")) == (c.get("top"), c.get("total"))), None)
+        if exist:  # 手入力の値は残し、空欄だけ埋める
+            for k, v in c.items():
+                if exist.get(k) is None and v is not None:
+                    exist[k] = v
+            if exist.get("comment_partial") and c.get("comment"):  # 抜粋→全文に置き換え
+                exist["comment"], exist["comment_partial"] = c["comment"], False
+        else:
+            day["catches"].append(c)
+    for date, day in db["days"].items():
+        hg = (day.get("weather") or {}).get("hourly", {}).get("gust") or []
+        g = max([x for x in hg[4:15] if x is not None], default=0)
+        day["status"] = "reported" if day["catches"] else ("bad_weather" if g >= BAD_GUST else "no_info")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--month", help="YYYY-MM をまとめて収集")
+    ap.add_argument("--skip-catches", action="store_true")
+    a = ap.parse_args()
+    today = dt.datetime.now(JST).date()
+    if a.month:
+        y, m = map(int, a.month.split("-"))
+        start = dt.date(y, m, 1)
+        end = min((dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1)), today)
+    else:
+        start, end = today - dt.timedelta(days=1), today
+
+    db = load_json(DB_PATH, {"updated": None, "boats": ["島虎丸", "恵比寿丸", "村由丸", "ステイゴールド"], "days": {}})
+    seen = load_json(SEEN_PATH, {})
+
+    catches = []
+    if not a.skip_catches:
+        def ig_or_embed(boat, user, hp):
+            if SHEET_CSV_URL:  # Instagram分は Muse がシートに書くのでそちらを使う
+                return []
+            if not USE_INSTAGRAM_DIRECT:  # 規約上、Instagramの自動取得は行わない（HP埋め込みのみ）
+                return instagram_embed(boat, hp, today, seen) if hp else []
+            try:
+                return instagram_profile(boat, user, today)
+            except Exception as e:
+                print(f"{boat}: Instagram直接は不可 → HP埋め込みで代替 ({e})", file=sys.stderr)
+                return instagram_embed(boat, hp, today, seen) if hp else []
+        jobs = [
+            ("島虎丸", lambda: shimatoramaru(start, end)),
+            ("Instagram(Muse→シート)", lambda: sheet_catches(start, end)),
+            ("村由丸(IG)", lambda: ig_or_embed("村由丸", "murayoshimaru", None)),
+            ("村由丸(釣割)", lambda: murayoshimaru(start, end)),
+            ("ステイゴールド", lambda: ig_or_embed("ステイゴールド", "akashi_staygold", "https://www.akashi-staygold.com/")),
+            ("恵比寿丸", lambda: ig_or_embed("恵比寿丸", "akashiebisumaru", "https://www.akashi-ebisumaru.com/")),
+        ]
+        for name, fn in jobs:
+            try:
+                got = [c for c in fn() if start.isoformat() <= c["date"] <= end.isoformat()]
+                print(f"{name}: {len(got)}件")
+                catches += got
+            except Exception as e:  # 1隻失敗しても他は続ける
+                print(f"{name}: 失敗 {e}", file=sys.stderr)
+
+    weather = {}
+    try:
+        wv = waves(start, end)
+    except Exception as e:
+        print("波: 失敗", e, file=sys.stderr); wv = {}
+    months = sorted({(d.year, d.month) for d in (start + dt.timedelta(n) for n in range((end - start).days + 1))})
+    daily = {}
+    for y, m in months:
+        try:
+            daily[(y, m)] = jma_daily(y, m)
+        except Exception as e:
+            print("日別気象: 失敗", e, file=sys.stderr)
+    d = start
+    while d <= end:
+        try:
+            hw, hg = jma_10min(d)
+            dd = daily.get((d.year, d.month), {}).get(d.day, {})
+            weather[d.isoformat()] = dict(
+                source=JMA["name"], sky=dd.get("sky"),
+                wind_avg=None if dd.get("wind_avg") is None or pd.isna(dd.get("wind_avg")) else float(dd["wind_avg"]),
+                gust_max=max([x for x in hg if x is not None], default=None),
+                hourly=dict(hour=list(range(1, 25)), wind=hw, gust=hg, wave=wv.get(d.isoformat())))
+        except Exception as e:
+            print("10分値: 失敗", d, e, file=sys.stderr)
+        d += dt.timedelta(days=1)
+        time.sleep(1)
+
+    tides = {}
+    try:
+        raw = {}
+        for y in sorted({start.year, end.year, (end + dt.timedelta(days=1)).year}):
+            raw.update(tidemod.parse_lines(get(tidemod.URL.format(year=y, st=tidemod.STATION)).text.splitlines()))
+        tides = tidemod.build_days(raw, [start + dt.timedelta(n) for n in range((end - start).days + 1)])
+    except Exception as e:
+        print("潮汐: 失敗", e, file=sys.stderr)
+
+    merge(db, catches, weather, tides)
+    db["days"] = dict(sorted(db["days"].items()))
+    db["updated"] = dt.datetime.now(JST).isoformat(timespec="seconds")
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DB_PATH.write_text(json.dumps(db, ensure_ascii=False, indent=1), encoding="utf-8")
+    (DB_PATH.parent / "db.js").write_text("window.DB_JS=" + json.dumps(db, ensure_ascii=False) + ";", encoding="utf-8")
+    SEEN_PATH.write_text(json.dumps(seen, ensure_ascii=False, indent=1), encoding="utf-8")
+    print("saved", DB_PATH, len(db["days"]), "days")
+
+
+if __name__ == "__main__":
+    main()
