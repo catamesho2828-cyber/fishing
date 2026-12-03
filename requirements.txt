@@ -4,3 +4,4 @@ lxml
 pandas
 playwright
 ephem
+html5lib

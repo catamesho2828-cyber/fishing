@@ -108,7 +108,8 @@ async function init(){
   if(EMBEDDED_DB){ ["syncBtn","saveBtn"].forEach(i=>$(i).style.display="none"); document.querySelector(".settings").style.display="none"; }
   let db = newer(newer(EMBEDDED_DB, window.DB_JS || null), loadLocal());
   if(!EMBEDDED_DB){ try{ const r = await fetch("data/db.json",{cache:"no-store"}); if(r.ok) db = newer(await r.json(), db); }catch(e){} }
-  try{ $("remoteUrl").value = localStorage.getItem(LS_URL) || ""; }catch(e){}
+  const DEFAULT_URL = "https://raw.githubusercontent.com/catamesho2828-cyber/fishing/main/data/db.json";
+  $("remoteUrl").value = DEFAULT_URL; try{ $("remoteUrl").value = localStorage.getItem(LS_URL) || DEFAULT_URL; }catch(e){}
   if(!db){ status("データがありません。「データ同期」を押してください。"); return; }
   setDB(db);
   const ds = Object.keys(DB.days).sort();

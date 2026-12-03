@@ -24,7 +24,7 @@
 ## PCへの同期
 - 初回: `git clone https://github.com/ユーザー名/akashi-tairaba.git`
 - 以降: Windows は `sync_windows.bat`、Mac は `sync_mac.command` をダブルクリック（最新を取得して画面を開く）
-- 画面の「⟳ データ同期」ボタン: 設定欄に `https://raw.githubusercontent.com/ユーザー名/akashi-tairaba/main/data/db.json` を入れておくと、ボタン1つで最新化。「PCに保存」でJSONを保存
+- 画面の「⟳ データ同期」ボタン: GitHubの最新データ（catamesho2828-cyber/fishing）をボタン1つで取得。「PCに保存」でJSONを保存
 
 ## 手直し
 - 数値が取れなかった便は `data/db.json` を直接書き換えてOK（自動収集は手入力値を上書きしません）
