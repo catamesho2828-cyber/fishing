@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       month:
-        description: "まとめて収集する月 (例 2026-11)。空なら昨日と今日"
+        description: "まとめて収集する月 (例 2026-11、複数は 2026-05,2026-06、範囲は 2026-01..2026-10)。空なら昨日と今日"
         required: false
 permissions:
   contents: write

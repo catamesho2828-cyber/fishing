@@ -422,24 +422,74 @@ def merge(db, catches, weather_by_day, tides=None, currents=None):
         day["status"] = "reported" if day["catches"] else ("bad_weather" if g >= BAD_GUST else "no_info")
 
 
+def _ig_code(u):
+    m = re.search(r"instagram\.com/(?:[^/]+/)?(?:p|reel)/([\w-]+)", u or "")
+    return m.group(1) if m else None
+
+
+def purge_moved_sheet_rows(db):
+    """Museのシートで釣行日が直された投稿は、古い日付側の記録を消す"""
+    if not SHEET_CSV_URL:
+        return
+    try:
+        rows = sheet_catches(dt.date(2000, 1, 1), dt.date(2100, 1, 1))
+    except Exception as e:
+        print("シート再確認: 失敗", e, file=sys.stderr); return
+    where = {_ig_code(r["source"]): r["date"] for r in rows if _ig_code(r["source"])}
+    removed = 0
+    for date, day in db["days"].items():
+        keep = []
+        for c in day["catches"]:
+            code = _ig_code(c.get("source"))
+            if code in where and where[code] != date:
+                removed += 1
+                continue
+            keep.append(c)
+        day["catches"] = keep
+    if removed:
+        print(f"シートで日付が直された {removed} 件を古い日付から削除")
+
+
+def month_range(ym: str, today: dt.date):
+    y, m = map(int, ym.split("-"))
+    start = dt.date(y, m, 1)
+    end = min(dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1), today)
+    return start, end
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--month", help="YYYY-MM をまとめて収集")
+    ap.add_argument("--month", help="YYYY-MM（カンマ区切りで複数、YYYY-MM..YYYY-MM で範囲）")
     ap.add_argument("--skip-catches", action="store_true")
     a = ap.parse_args()
     today = dt.datetime.now(JST).date()
+    ranges = []
     if a.month:
-        y, m = map(int, a.month.split("-"))
-        start = dt.date(y, m, 1)
-        end = min((dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1)), today)
+        for part in [x.strip() for x in a.month.split(",") if x.strip()]:
+            if ".." in part:
+                s0, s1 = part.split("..")
+                y, m = map(int, s0.split("-")); y1, m1 = map(int, s1.split("-"))
+                while (y, m) <= (y1, m1):
+                    ranges.append(month_range(f"{y}-{m:02d}", today))
+                    y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+            else:
+                ranges.append(month_range(part, today))
     else:
-        start, end = today - dt.timedelta(days=1), today
+        ranges = [(today - dt.timedelta(days=1), today)]
 
     db = load_json(DB_PATH, {"updated": None, "boats": ["島虎丸", "恵比寿丸", "村由丸", "ステイゴールド"], "days": {}})
     seen = load_json(SEEN_PATH, {})
+    for start, end in ranges:
+        print(f"=== {start} 〜 {end} ===")
+        collect_range(db, seen, start, end, today, a.skip_catches)
+    purge_moved_sheet_rows(db)
+    merge(db, [], {})  # 状態（釣果あり/荒天/情報なし）を付け直す
+    save(db, seen)
 
+
+def collect_range(db, seen, start, end, today, skip_catches):
     catches = []
-    if not a.skip_catches:
+    if not skip_catches:
         def ig_or_embed(boat, user, hp):
             if SHEET_CSV_URL:  # Instagram分は Muse がシートに書くのでそちらを使う
                 return []
@@ -517,6 +567,9 @@ def main():
         print("潮汐: 失敗", e, file=sys.stderr)
 
     merge(db, catches, weather, tides, currents)
+
+
+def save(db, seen):
     db["days"] = dict(sorted(db["days"].items()))
     db["updated"] = dt.datetime.now(JST).isoformat(timespec="seconds")
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
