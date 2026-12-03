@@ -72,6 +72,9 @@ summary{cursor:pointer;color:var(--ink2);font-size:13px}
 .tabs button{flex:1;padding:9px 0;font-weight:600}
 .tabs button.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
 .ana-title{font-size:20px;margin:6px 0}
+.yearbar{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 4px}
+.yearbar button{padding:6px 12px;border-radius:999px}
+.yearbar button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .tierlist{display:flex;flex-direction:column;gap:6px}
 .trow{display:flex;gap:8px;align-items:stretch}
 .tlabel{flex:0 0 38px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;border-radius:8px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.35)}
@@ -367,7 +370,7 @@ const ITEMS = [
   {k:"gust", name:"最大瞬間風速（便中）", type:"num", unit:"m/s", step:1},
   {k:"wdir", name:"風向（便中で最も多い向き）", type:"cat", order:["北","北東","東","南東","南","南西","西","北西","静穏"]},
   {k:"wave", name:"波高（便中の最大）", type:"num", unit:"m", step:0.1},
-  {k:"sst", name:"水温（推計）", type:"num", unit:"℃", step:0.5},
+  {k:"sst", name:"水温（推計・1℃ごと）", type:"fixed", unit:"℃", width:1},
   {k:"sst_d", name:"水温の変化（3日前比）", type:"num", unit:"℃", step:0.1, signed:true},
   {k:"shike", name:"前日の荒れ", type:"cat", order:["時化明け","通常"]},
   {k:"sky", name:"天気", type:"cat", order:["晴れ","曇り","雨","雪","その他"]},
@@ -392,6 +395,14 @@ function analyze(trips){
     if(it.type === "cat"){
       const keys = it.order.filter(o => rows.some(t => t.f[it.k] === o)).concat([...new Set(rows.map(t=>t.f[it.k]))].filter(x=>!it.order.includes(x)));
       bins = keys.map(key => ({label:key, test:t => t.f[it.k] === key}));
+    } else if(it.type === "fixed"){
+      const lo0 = Math.floor(Math.min(...rows.map(t=>t.f[it.k])) / it.width) * it.width;
+      const hi0 = Math.max(...rows.map(t=>t.f[it.k]));
+      bins = [];
+      for(let lo = lo0; lo <= hi0; lo += it.width){
+        const l = lo, h = lo + it.width;
+        bins.push({label: `${l}〜${h}${it.unit}`, test: t => t.f[it.k] >= l && t.f[it.k] < h});
+      }
     } else {
       const ed = quantEdges(rows.map(t=>t.f[it.k]), it.step);
       bins = [];
@@ -412,12 +423,16 @@ function analyze(trips){
   return {base, n:usable.length, nAll:trips.length, items};
 }
 
-let ANA = null;
+let ANA = null, ANA_YEAR = "all";
 function renderAnalysis(){
   if(!DB) return;
-  if(!ANA) ANA = analyze(buildTrips(DB));
-  const A = ANA, pct = x => x==null ? "-" : Math.round(x*100)+"%";
-  let h = `<h2 class="ana-title">釣れやすい条件</h2>
+  if(!ANA) ANA = {trips: buildTrips(DB), byYear: {}};
+  const years = [...new Set(ANA.trips.map(t=>t.date.slice(0,4)))].sort();
+  if(ANA_YEAR !== "all" && !years.includes(ANA_YEAR)) ANA_YEAR = "all";
+  if(!ANA.byYear[ANA_YEAR]) ANA.byYear[ANA_YEAR] = analyze(ANA_YEAR === "all" ? ANA.trips : ANA.trips.filter(t => t.date.startsWith(ANA_YEAR)));
+  const A = ANA.byYear[ANA_YEAR], pct = x => x==null ? "-" : Math.round(x*100)+"%";
+  let h = `<div class="yearbar">${["all", ...years].map(y => `<button class="${y===ANA_YEAR?"on":""}" data-year="${y}">${y==="all"?"全期間":y+"年"}</button>`).join("")}</div>
+    <h2 class="ana-title">釣れやすい条件（${ANA_YEAR==="all"?"全期間":ANA_YEAR+"年"}）</h2>
     <p class="note">対象 ${A.nAll}便（「良い日」判定できた ${A.n}便）。良い日＝竿頭がその船の同じ月の平均より多い日。全体の良い日の割合は <b>${pct(A.base)}</b>。Tierはこの割合との差で決めています（件数が少ない区分は全体に寄せて判定、10便未満は判定なし）。</p>`;
   // 総合 Tier 表
   const pool = {S:[],A:[],B:[],C:[],D:[]};
@@ -444,6 +459,7 @@ function renderAnalysis(){
   }
   h += `<p class="note">注意：釣れなかった日は投稿されにくく、悪い日が少なめに偏ります。また条件どうしが重なっている（例：大潮の日は潮も速い）ため、ここでの差は「その条件の時に釣れていた」という傾向で、原因とは限りません。</p>`;
   $("anaView").innerHTML = h;
+  $("anaView").querySelectorAll(".yearbar button").forEach(b => b.onclick = () => { ANA_YEAR = b.dataset.year; renderAnalysis(); });
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("on", x===b));
