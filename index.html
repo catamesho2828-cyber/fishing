@@ -191,16 +191,20 @@ function renderDetail(){
   const wd = "日月火水木金土"[new Date(y,m-1,d).getDay()];
   let h = `<h3>${m}月${d}日（${wd}）</h3>`;
   if(!day){ p.innerHTML = h + `<div class="note">データなし</div>`; return; }
-  const w = day.weather || {}, td = day.tide || null, hr = w.hourly || null;
+  const w = day.weather || {}, td = day.tide || null, hr = w.hourly || null, cu = day.current || null;
   const hours = hr ? hr.hour : Array.from({length:24},(_,i)=>i+1);
   const waveArr = hr && hr.wave ? hr.wave : Array(24).fill(null);
   const waves = waveArr.filter(v=>v!=null);
   h += `<div class="kv"><span>${wxIcon(w.sky)} <b>${esc(w.sky||"-")}</b></span><span>平均風速 <b>${w.wind_avg??"-"}</b> m/s</span><span>最大瞬間 <b>${w.gust_max??"-"}</b> m/s</span>`;
   if(waves.length) h += `<span>最大波高 <b>${Math.max(...waves).toFixed(1)}</b> m</span>`;
+  if(w.sst_avg!=null) h += `<span>🌡 水温 <b>${w.sst_avg}</b> ℃</span>`;
   h += `</div>`;
   if(td){
     const ev = [...td.high.map(e=>({...e,k:"満潮"})), ...td.low.map(e=>({...e,k:"干潮"}))].sort((a,b)=>a.time.localeCompare(b.time));
     h += `<div class="kv"><span>🌙 <b>${esc(td.name)}</b>（月齢${td.moon_age}）</span>${ev.map(e=>`<span>${e.k} <b>${e.time}</b> ${e.cm}cm</span>`).join("")}</div>`;
+  }
+  if(cu){
+    h += `<div class="kv"><span>🌊 転流 <b>${cu.turns.map(esc).join("・")||"-"}</b></span>${cu.peaks.map(pk=>`<span>${esc(pk.dir)}最強 <b>${esc(pk.time)}</b> ${Math.abs(pk.kn).toFixed(1)}kn</span>`).join("")}</div>`;
   }
   if(day.status==="bad_weather") h += `<div class="msg bad">⚠️ 悪天候のため出船しませんでした（全船釣果なし＋強風からの推定）</div>`;
   else if(!day.catches.length) h += `<div class="msg">釣果情報なし（休船・投稿なしの可能性）</div>`;
@@ -225,15 +229,17 @@ function renderDetail(){
   h += `<h3 style="margin-top:14px">風（1時間ごと）</h3><div class="clegend"><span style="--c:var(--wind)">平均風速</span><span style="--c:var(--gust)">最大瞬間風速</span></div><div class="chart" id="cw"></div>`;
   h += `<h3 style="margin-top:12px">波の高さ（1時間ごと）</h3><div class="chart" id="cv"></div>`;
   h += `<h3 style="margin-top:12px">潮位（1時間ごと・明石）</h3><div class="chart" id="ct"></div>`;
-  h += `<details><summary>1時間ごとの数値表</summary><table><tr><th>時</th><th>平均風速</th><th>最大瞬間</th><th>波高</th><th>潮位</th></tr>`;
+  h += `<h3 style="margin-top:12px">潮流（1時間ごと・明石海峡）</h3><div class="note">＋が西流（播磨灘へ）、−が東流（大阪湾へ）</div><div class="chart" id="cc"></div>`;
+  h += `<details><summary>1時間ごとの数値表</summary><table><tr><th>時</th><th>風速</th><th>突風</th><th>風向</th><th>波高</th><th>水温</th><th>潮位</th><th>潮流</th></tr>`;
   hours.forEach((hh,i)=>{ const f=(a,d)=>a&&a[i]!=null?(+a[i]).toFixed(d):"-";
-    h += `<tr><td>${hh}時</td><td class="n">${f(hr&&hr.wind,1)}</td><td class="n">${f(hr&&hr.gust,1)}</td><td class="n">${f(waveArr,1)}</td><td class="n">${f(td&&td.hourly,0)}</td></tr>`; });
-  h += `</table></details><p class="note">風: ${esc(w.source||"")}（各時刻までの10分平均／その1時間の最大瞬間）　波: Open-Meteo（推計）　潮: ${esc(td?td.source:"気象庁 潮位表")}（cm, 潮位表基準面）</p>`;
+    h += `<tr><td>${hh}時</td><td class="n">${f(hr&&hr.wind,1)}</td><td class="n">${f(hr&&hr.gust,1)}</td><td>${esc(hr&&hr.wdir&&hr.wdir[i]||"-")}</td><td class="n">${f(waveArr,1)}</td><td class="n">${f(hr&&hr.sst,1)}</td><td class="n">${f(td&&td.hourly,0)}</td><td class="n">${f(cu&&cu.hourly,1)}</td></tr>`; });
+  h += `</table></details><p class="note">風: ${esc(w.source||"")}（各時刻までの10分平均／その1時間の最大瞬間）　波・水温: Open-Meteo（推計）　潮: ${esc(td?td.source:"気象庁 潮位表")}（cm, 潮位表基準面）　潮流: 海上保安庁 明石海峡推算（2号灯浮標付近, kn）</p>`;
   p.innerHTML = h;
   const grp = [];
   grp.push(lineChart($("cw"), hours, [{name:"平均風速",v:hr?hr.wind:Array(24).fill(null),c:"--wind"},{name:"最大瞬間",v:hr?hr.gust:Array(24).fill(null),c:"--gust"}], {unit:"m/s", step:5, dec:1, empty:"風データなし"}, grp));
   grp.push(lineChart($("cv"), hours, [{name:"波高",v:waveArr,c:"--wave"}], {unit:"m", step:0.5, dec:1, empty:"波高データ待ち（クラウドの初回実行で入ります）"}, grp));
   grp.push(lineChart($("ct"), hours, [{name:"潮位",v:td?td.hourly:Array(24).fill(null),c:"--tide"}], {unit:"cm", step:50, dec:0, neg:true, empty:"潮汐データなし"}, grp));
+  grp.push(lineChart($("cc"), hours, [{name:"潮流",v:cu?cu.hourly:Array(24).fill(null),c:"--tide"}], {unit:"kn", step:1, dec:1, neg:true, empty:"潮流データ待ち（クラウドの実行で入ります）"}, grp));
 }
 
 function lineChart(el, xs, series, o, grp){

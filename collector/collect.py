@@ -282,14 +282,18 @@ def jma_10min(d: dt.date):
     f = lambda v: pd.to_numeric(str(v).replace(")", "").replace("]", "").strip(), errors="coerce")
     wind = [f(df.iat[r, wi]) for r in range(len(df))]
     gust = [f(df.iat[r, gi]) for r in range(len(df))]
-    hw, hg = [], []
+    di = wi + 1  # 平均風速の右隣が風向（16方位）
+    wdir = [str(df.iat[r, di]).strip(" )]") for r in range(len(df))]
+    hw, hg, hd = [], [], []
     for h in range(24):
         rows = range(h * 6, h * 6 + 6)
         w = wind[h * 6 + 5] if h * 6 + 5 < len(wind) else None
         g = [gust[r] for r in rows if r < len(gust) and pd.notna(gust[r])]
         hw.append(None if w is None or pd.isna(w) else float(w))
         hg.append(max(g) if g else None)
-    return hw, hg
+        dv = wdir[h * 6 + 5] if h * 6 + 5 < len(wdir) else None
+        hd.append(dv if dv and re.fullmatch(r"[東西南北]{1,3}|静穏", dv) else None)
+    return hw, hg, hd
 
 def jma_daily(year: int, month: int) -> dict:
     url = (f"https://www.data.jma.go.jp/stats/etrn/view/daily_s1.php?prec_no={JMA['prec_no']}"
@@ -320,30 +324,72 @@ def jma_daily(year: int, month: int) -> dict:
                              wind_avg=pd.to_numeric(str(df.iat[r, ai]).strip(" )]"), errors="coerce"))
     return out
 
-def waves(start: dt.date, end: dt.date) -> dict:
+def _marine_var(var: str, start: dt.date, end: dt.date) -> dict:
+    """Open-Meteo Marine の1変数を {日付: [1〜24時]} で返す（海上点の候補を順に試す）"""
     for lat, lon in WAVE_POINTS:
         r = get("https://marine-api.open-meteo.com/v1/marine", params=dict(
-            latitude=lat, longitude=lon, hourly="wave_height", timezone="Asia/Tokyo",
-            start_date=start.isoformat(), end_date=end.isoformat()))
+            latitude=lat, longitude=lon, hourly=var, timezone="Asia/Tokyo",
+            start_date=start.isoformat(), end_date=(end + dt.timedelta(days=1)).isoformat()))
         j = r.json().get("hourly", {})
-        vals = j.get("wave_height") or []
+        vals = j.get(var) or []
         if any(v is not None for v in vals):
             res = {}
             for t, v in zip(j["time"], vals):
-                day, hh = t[:10], int(t[11:13])
-                res.setdefault(day, [None] * 24)
-                # 1〜24時表示に合わせ、h時の値は index h-1（0時は前日24時扱いにせず捨てる）
-                if hh >= 1:
-                    res[day][hh - 1] = v
+                day, hh = dt.date.fromisoformat(t[:10]), int(t[11:13])
+                if hh == 0:  # 0時は前日の24時として扱う
+                    day, hh = day - dt.timedelta(days=1), 24
+                res.setdefault(day.isoformat(), [None] * 24)[hh - 1] = v
             return res
     return {}
+
+def waves(start: dt.date, end: dt.date) -> dict:
+    return _marine_var("wave_height", start, end)
+
+def sea_temp(start: dt.date, end: dt.date) -> dict:
+    return _marine_var("sea_surface_temperature", start, end)
+
+
+# ---------- 潮流: 第五管区海上保安本部 明石海峡（2号灯浮標付近）推算 ----------
+CURRENT_URL = "https://www1.kaiho.mlit.go.jp/KAN5/tyouryuu/txt/aks{ymd}.csv"  # 10分毎, kn, ＋西北西流 −東南東流
+
+def tidal_current(d: dt.date) -> dict | None:
+    rows = []
+    for line in get(CURRENT_URL.format(ymd=d.strftime("%Y%m%d"))).text.splitlines():
+        m = re.match(r"\s*\d{4}-\d{2}-\d{2} (\d{2}):(\d{2}),\s*(-?\d+(?:\.\d+)?)", line)
+        if m:
+            rows.append((int(m[1]) * 60 + int(m[2]), float(m[3])))
+    if len(rows) < 100:
+        return None
+    by_min = dict(rows)
+    hourly = [by_min.get(h * 60) for h in range(1, 25)]
+    turns = []  # 転流（符号が変わる時刻を直線補間）
+    for (t0, v0), (t1, v1) in zip(rows, rows[1:]):
+        if v0 == 0 or (v0 > 0) != (v1 > 0) and v1 != 0:
+            tm = t0 if v0 == 0 else t0 + (t1 - t0) * abs(v0) / (abs(v0) + abs(v1))
+            if not turns or tm - turns[-1] > 60:
+                turns.append(round(tm))
+    peaks = []  # 各流れの最強
+    seg = []
+    for t, v in rows + [(9999, 0.0)]:
+        if seg and (v == 0 or (v > 0) != (seg[0][1] > 0)):
+            tp, vp = max(seg, key=lambda x: abs(x[1]))
+            if abs(vp) >= 0.3 and tp not in (rows[0][0], rows[-1][0]):  # 日の端で切れた流れは除く
+                peaks.append({"time": f"{tp // 60:02d}:{tp % 60:02d}", "kn": vp, "dir": "西流" if vp > 0 else "東流"})
+            seg = []
+        if v != 0:
+            seg.append((t, v))
+    return {"source": "海上保安庁 明石海峡潮流推算（2号灯浮標付近）", "hourly": hourly,
+            "turns": [f"{t // 60:02d}:{t % 60:02d}" for t in turns if t < 1440],
+            "peaks": peaks, "max_abs": max(abs(v) for _, v in rows)}
 
 
 # ---------- マージ ----------
 def load_json(p, default):
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else default
 
-def merge(db, catches, weather_by_day, tides=None):
+def merge(db, catches, weather_by_day, tides=None, currents=None):
+    for date, cu in (currents or {}).items():
+        db["days"].setdefault(date, {"weather": None, "catches": [], "status": "no_info"})["current"] = cu
     for date, t in (tides or {}).items():
         db["days"].setdefault(date, {"weather": None, "catches": [], "status": "no_info"})["tide"] = t
     for date, w in weather_by_day.items():
@@ -421,10 +467,15 @@ def main():
                 print(f"{name}: 失敗 {e}", file=sys.stderr)
 
     weather = {}
+    currents = {}
     try:
         wv = waves(start, end)
     except Exception as e:
         print("波: 失敗", e, file=sys.stderr); wv = {}
+    try:
+        sst = sea_temp(start, end)
+    except Exception as e:
+        print("水温: 失敗", e, file=sys.stderr); sst = {}
     months = sorted({(d.year, d.month) for d in (start + dt.timedelta(n) for n in range((end - start).days + 1))})
     daily = {}
     for y, m in months:
@@ -435,13 +486,22 @@ def main():
     d = start
     while d <= end:
         try:
-            hw, hg = jma_10min(d)
+            try:
+                cur = tidal_current(d)
+            except Exception as e:
+                print("潮流: 失敗", d, e, file=sys.stderr); cur = None
+            if cur:
+                currents[d.isoformat()] = cur
+            hw, hg, hd = jma_10min(d)
             dd = daily.get((d.year, d.month), {}).get(d.day, {})
             weather[d.isoformat()] = dict(
                 source=JMA["name"], sky=dd.get("sky"),
                 wind_avg=None if dd.get("wind_avg") is None or pd.isna(dd.get("wind_avg")) else float(dd["wind_avg"]),
                 gust_max=max([x for x in hg if x is not None], default=None),
-                hourly=dict(hour=list(range(1, 25)), wind=hw, gust=hg, wave=wv.get(d.isoformat())))
+                sst_avg=(round(sum(x for x in sst.get(d.isoformat(), []) if x is not None) / max(1, len([x for x in sst.get(d.isoformat(), []) if x is not None])), 1)
+                         if any(x is not None for x in sst.get(d.isoformat(), [])) else None),
+                hourly=dict(hour=list(range(1, 25)), wind=hw, gust=hg, wdir=hd,
+                            wave=wv.get(d.isoformat()), sst=sst.get(d.isoformat())))
         except Exception as e:
             print("10分値: 失敗", d, e, file=sys.stderr)
         d += dt.timedelta(days=1)
@@ -456,7 +516,7 @@ def main():
     except Exception as e:
         print("潮汐: 失敗", e, file=sys.stderr)
 
-    merge(db, catches, weather, tides)
+    merge(db, catches, weather, tides, currents)
     db["days"] = dict(sorted(db["days"].items()))
     db["updated"] = dt.datetime.now(JST).isoformat(timespec="seconds")
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
