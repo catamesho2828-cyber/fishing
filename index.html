@@ -68,6 +68,24 @@ details{margin-top:8px}
 summary{cursor:pointer;color:var(--ink2);font-size:13px}
 .settings input{width:100%;font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
 #status{font-size:12px;color:var(--ink2);width:100%}
+.tabs{display:flex;gap:6px;max-width:860px;margin:10px auto 0;padding:0 12px}
+.tabs button{flex:1;padding:9px 0;font-weight:600}
+.tabs button.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.ana-title{font-size:20px;margin:6px 0}
+.tierlist{display:flex;flex-direction:column;gap:6px}
+.trow{display:flex;gap:8px;align-items:stretch}
+.tlabel{flex:0 0 38px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;border-radius:8px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+.tchips{display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:4px 0;min-height:36px}
+.chip{background:var(--s0);border-radius:8px;padding:4px 8px;font-size:12px;line-height:1.35}
+.chip small{display:block;color:var(--ink2);font-size:11px}
+.anat td,.anat th{white-space:nowrap}
+.tb{display:inline-block;min-width:24px;text-align:center;font-weight:800;color:#fff;border-radius:6px;padding:1px 6px;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+.tC,.tD{color:var(--ink)!important;text-shadow:none!important}
+.bfold summary{cursor:pointer;font-size:13px;color:var(--ink2);padding:6px 0}
+.bar{position:relative;height:18px;background:var(--s0);border-radius:4px;min-width:110px}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:var(--s3);border-radius:4px}
+.bar em{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--ink)}
+.bar span{position:absolute;right:4px;top:0;font-size:11px;line-height:18px;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -77,7 +95,9 @@ summary{cursor:pointer;color:var(--ink2);font-size:13px}
   <button id="saveBtn">PCに保存</button>
   <div id="status"></div>
 </header>
+<nav class="tabs"><button data-tab="cal" class="on">📅 カレンダー</button><button data-tab="ana">📊 分析</button></nav>
 <div class="wrap">
+<div id="calView">
   <div class="monthbar">
     <button id="prev">◀</button><h2 id="mtitle"></h2><button id="next">▶</button>
   </div>
@@ -90,6 +110,8 @@ summary{cursor:pointer;color:var(--ink2);font-size:13px}
     <input id="remoteUrl" placeholder="https://raw.githubusercontent.com/.../data/db.json">
   </details>
   <p class="note">セルの数字＝その日の各便「竿頭」枚数の平均、💨＝最大瞬間風速(m/s)。平均枚数は船中合計と人数の両方が書かれた便のみ計算。風は気象庁の観測値、波は推計値です。</p>
+</div>
+<div id="anaView" hidden></div>
 </div>
 <script src="data/db.js"></script>
 <script>
@@ -117,7 +139,7 @@ async function init(){
   cur = {y:+last.slice(0,4), m:+last.slice(5,7)};
   render();
 }
-function setDB(db){ DB = db; status("最終更新: " + (db.updated||"").replace("T"," ").slice(0,16)); }
+function setDB(db){ DB = db; ANA = null; status("最終更新: " + (db.updated||"").replace("T"," ").slice(0,16)); }
 
 $("remoteUrl").addEventListener("change", e => { try{ localStorage.setItem(LS_URL, e.target.value.trim()); }catch(_){} });
 $("syncBtn").onclick = async () => {
@@ -283,6 +305,152 @@ function lineChart(el, xs, series, o, grp){
   svg.addEventListener("mouseleave", () => grp.forEach(g=>g.hide()));
   return {show, hide};
 }
+
+// ===================== 分析（釣れやすさ Tier 表） =====================
+const TIERS = ["S","A","B","C","D"];
+const TIER_VAR = {S:"--s5",A:"--s4",B:"--s3",C:"--s2",D:"--s1"};
+const DIR8 = {"北":"北","北北東":"北東","北東":"北東","東北東":"北東","東":"東","東南東":"南東","南東":"南東","南南東":"南東","南":"南","南南西":"南西","南西":"南西","西南西":"南西","西":"西","西北西":"北西","北西":"北西","北北西":"北西","静穏":"静穏"};
+function tripWin(trip){ const t = trip||""; return /夕/.test(t) ? [15,19] : (/午後|昼/.test(t) ? [12,17] : [5,12]); }
+const toMin = s => { const [h,m] = s.split(":").map(Number); return h*60+m; };
+function addDays(d, n){ const x = new Date(d+"T00:00:00"); x.setDate(x.getDate()+n); return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0"); }
+function winVals(arr, s, e, inclusiveStart){ if(!arr) return []; const out=[]; for(let h=(inclusiveStart?s:s+1); h<=e; h++){ const v = arr[h-1]; if(v!=null) out.push(v); } return out; }
+const mean = a => a.length ? a.reduce((x,y)=>x+y,0)/a.length : null;
+
+function buildTrips(db){
+  const trips = [];
+  for(const [date, day] of Object.entries(db.days)){
+    const w = day.weather || {}, hr = w.hourly || {}, td = day.tide, cu = day.current;
+    const prev = db.days[addDays(date,-1)], prevG = prev && prev.weather ? prev.weather.gust_max : null;
+    const sst3 = (db.days[addDays(date,-3)]||{}).weather;
+    for(const c of day.catches){
+      if(c.top == null) continue;
+      const [s,e] = tripWin(c.trip);
+      const wind = winVals(hr.wind, s, e), gust = winVals(hr.gust, s, e), wave = winVals(hr.wave, s, e, true);
+      const curv = cu ? winVals(cu.hourly, s, e, true).map(Math.abs) : [];
+      const tidev = td ? winVals(td.hourly, s, e, true) : [];
+      const dirs = (hr.wdir||[]).slice(s, e).filter(Boolean).map(x=>DIR8[x]||x);
+      const dirMode = dirs.length ? Object.entries(dirs.reduce((m,x)=>(m[x]=(m[x]||0)+1,m),{})).sort((a,b)=>b[1]-a[1])[0][0] : null;
+      const highs = td ? td.high.map(x=>x.cm) : [], lows = td ? td.low.map(x=>x.cm) : [];
+      trips.push({ date, boat:c.boat, top:c.top, month:+date.slice(5,7),
+        f: {
+          tide_name: td ? td.name : null,
+          tide_range: highs.length && lows.length ? Math.max(...highs) - Math.min(...lows) : null,
+          cur_max: curv.length ? Math.max(...curv) : null,
+          cur_turn: cu ? (cu.turns.some(t => { const m = toMin(t); return m >= s*60 && m <= e*60; }) ? "あり" : "なし") : null,
+          tide_move: tidev.length ? Math.max(...tidev) - Math.min(...tidev) : null,
+          wind: wind.length ? mean(wind) : null,
+          gust: gust.length ? Math.max(...gust) : null,
+          wdir: dirMode,
+          wave: wave.length ? Math.max(...wave) : null,
+          sst: w.sst_avg ?? null,
+          sst_d: w.sst_avg != null && sst3 && sst3.sst_avg != null ? w.sst_avg - sst3.sst_avg : null,
+          shike: prevG == null ? null : (prevG >= 13 ? "時化明け" : "通常"),
+          sky: w.sky ? ({"晴":"晴れ","曇":"曇り","雨":"雨","雪":"雪"}[w.sky[0]] || "その他") : null,
+          month: (+date.slice(5,7)) + "月",
+        }});
+    }
+  }
+  // 良い日 = 竿頭 > その船の同じ月の平均（3便以上ある組のみ）
+  const grp = {};
+  trips.forEach(t => (grp[t.boat+"|"+t.date.slice(0,7)] = grp[t.boat+"|"+t.date.slice(0,7)] || []).push(t.top));
+  trips.forEach(t => { const g = grp[t.boat+"|"+t.date.slice(0,7)]; t.good = g.length >= 3 ? (t.top > mean(g)) : null; });
+  return trips;
+}
+
+const ITEMS = [
+  {k:"tide_name", name:"潮回り", type:"cat", order:["大潮","中潮","小潮","長潮","若潮"]},
+  {k:"cur_max", name:"潮の速さ（明石海峡・便中の最大）", type:"num", unit:"kn", step:0.5},
+  {k:"cur_turn", name:"便中の転流（潮止まり）", type:"cat", order:["あり","なし"]},
+  {k:"tide_range", name:"干満差", type:"num", unit:"cm", step:10},
+  {k:"tide_move", name:"便中の潮位の動き", type:"num", unit:"cm", step:10},
+  {k:"wind", name:"風速（便中の平均）", type:"num", unit:"m/s", step:0.5},
+  {k:"gust", name:"最大瞬間風速（便中）", type:"num", unit:"m/s", step:1},
+  {k:"wdir", name:"風向（便中で最も多い向き）", type:"cat", order:["北","北東","東","南東","南","南西","西","北西","静穏"]},
+  {k:"wave", name:"波高（便中の最大）", type:"num", unit:"m", step:0.1},
+  {k:"sst", name:"水温（推計）", type:"num", unit:"℃", step:0.5},
+  {k:"sst_d", name:"水温の変化（3日前比）", type:"num", unit:"℃", step:0.1, signed:true},
+  {k:"shike", name:"前日の荒れ", type:"cat", order:["時化明け","通常"]},
+  {k:"sky", name:"天気", type:"cat", order:["晴れ","曇り","雨","雪","その他"]},
+  {k:"month", name:"月（季節の目安）", type:"cat", order:Array.from({length:12},(_,i)=>(i+1)+"月"), noTier:true},
+];
+
+function quantEdges(vals, step){
+  const v = [...vals].sort((a,b)=>a-b), q = p => v[Math.min(v.length-1, Math.floor(p*(v.length-1)))];
+  const r = x => Math.round(x/step)*step;
+  return [...new Set([r(q(.25)), r(q(.5)), r(q(.75))].map(x=>+x.toFixed(2)))];
+}
+function fmtNum(x, it){ const d = it.step < 0.5 ? (it.step < 0.1 ? 2 : 1) : (it.step < 1 ? 1 : 0); const s = (+x).toFixed(d); return it.signed && x > 0 ? "+"+s : s; }
+
+function analyze(trips){
+  const usable = trips.filter(t => t.good != null);
+  const base = usable.filter(t=>t.good).length / Math.max(1, usable.length);
+  const K = 10; // 件数が少ない区分を全体平均に寄せる強さ
+  const tierOf = adj => { const d = (adj - base)*100; return d >= 12 ? "S" : d >= 5 ? "A" : d > -5 ? "B" : d > -12 ? "C" : "D"; };
+  const items = ITEMS.map(it => {
+    const rows = trips.filter(t => t.f[it.k] != null);
+    let bins;
+    if(it.type === "cat"){
+      const keys = it.order.filter(o => rows.some(t => t.f[it.k] === o)).concat([...new Set(rows.map(t=>t.f[it.k]))].filter(x=>!it.order.includes(x)));
+      bins = keys.map(key => ({label:key, test:t => t.f[it.k] === key}));
+    } else {
+      const ed = quantEdges(rows.map(t=>t.f[it.k]), it.step);
+      bins = [];
+      for(let i=0;i<=ed.length;i++){
+        const lo = i ? ed[i-1] : null, hi = i < ed.length ? ed[i] : null;
+        const label = lo==null ? `〜${fmtNum(hi,it)}` : hi==null ? `${fmtNum(lo,it)}〜` : `${fmtNum(lo,it)}〜${fmtNum(hi,it)}`;
+        bins.push({label: label + it.unit, test: t => (lo==null || t.f[it.k] >= lo) && (hi==null || t.f[it.k] < hi)});
+      }
+    }
+    const out = bins.map(b => {
+      const all = rows.filter(b.test), u = all.filter(t=>t.good!=null), g = u.filter(t=>t.good).length;
+      const rate = u.length ? g/u.length : null, adj = (g + base*K)/(u.length + K);
+      return {label:b.label, n:u.length, nAll:all.length, rate, adj, top:mean(all.map(t=>t.top)),
+              tier: it.noTier || u.length < 10 ? null : tierOf(adj)};
+    }).filter(b => b.nAll > 0);
+    return {...it, bins:out};
+  });
+  return {base, n:usable.length, nAll:trips.length, items};
+}
+
+let ANA = null;
+function renderAnalysis(){
+  if(!DB) return;
+  if(!ANA) ANA = analyze(buildTrips(DB));
+  const A = ANA, pct = x => x==null ? "-" : Math.round(x*100)+"%";
+  let h = `<h2 class="ana-title">釣れやすい条件</h2>
+    <p class="note">対象 ${A.nAll}便（「良い日」判定できた ${A.n}便）。良い日＝竿頭がその船の同じ月の平均より多い日。全体の良い日の割合は <b>${pct(A.base)}</b>。Tierはこの割合との差で決めています（件数が少ない区分は全体に寄せて判定、10便未満は判定なし）。</p>`;
+  // 総合 Tier 表
+  const pool = {S:[],A:[],B:[],C:[],D:[]};
+  A.items.forEach(it => it.bins.forEach(b => { if(b.tier) pool[b.tier].push({it, b}); }));
+  h += `<div class="panel"><h3>総合Tier表</h3><div class="tierlist">`;
+  for(const t of TIERS){
+    pool[t].sort((x,y)=>y.b.adj-x.b.adj);
+    const chips = pool[t].map(x=>`<span class="chip"><b>${esc(x.it.name.replace(/（.*）/,""))}</b> ${esc(x.b.label)}<small>${pct(x.b.rate)}・${x.b.n}便</small></span>`).join("");
+    const body = !pool[t].length ? `<span class="note">なし</span>`
+      : t === "B" ? `<details class="bfold"><summary>全体とほぼ同じ ${pool[t].length}件（タップで表示）</summary><div class="tchips">${chips}</div></details>` : chips;
+    h += `<div class="trow"><div class="tlabel t${t}" style="background:var(${TIER_VAR[t]})">${t}</div><div class="tchips">${body}</div></div>`;
+  }
+  h += `</div><p class="note">S＝全体より12ポイント以上良い／A＝5〜12ポイント良い／B＝ほぼ同じ／C＝5〜12ポイント悪い／D＝12ポイント以上悪い</p></div>`;
+  // 項目ごと
+  for(const it of A.items){
+    h += `<div class="panel"><h3>${esc(it.name)}</h3><table class="anat"><tr><th>条件</th><th>Tier</th><th>良い日の割合</th><th class="n">便数</th><th class="n">竿頭平均</th></tr>`;
+    for(const b of it.bins){
+      const w = b.rate==null ? 0 : Math.round(b.rate*100);
+      h += `<tr><td>${esc(b.label)}</td><td>${b.tier ? `<span class="tb t${b.tier}" style="background:var(${TIER_VAR[b.tier]})">${b.tier}</span>` : `<span class="note">${it.noTier?"—":"参考"}</span>`}</td>
+        <td><div class="bar"><i style="width:${w}%"></i><em style="left:${Math.round(A.base*100)}%"></em><span>${pct(b.rate)}</span></div></td>
+        <td class="n">${b.n}</td><td class="n">${b.top!=null?b.top.toFixed(1):"-"}</td></tr>`;
+    }
+    h += `</table>${it.noTier?'<p class="note">良い日は「同じ月の平均」と比べるので、月ごとの差は良い日の割合には出ません。季節の目安は竿頭平均で見てください。</p>':""}</div>`;
+  }
+  h += `<p class="note">注意：釣れなかった日は投稿されにくく、悪い日が少なめに偏ります。また条件どうしが重なっている（例：大潮の日は潮も速い）ため、ここでの差は「その条件の時に釣れていた」という傾向で、原因とは限りません。</p>`;
+  $("anaView").innerHTML = h;
+}
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("on", x===b));
+  const ana = b.dataset.tab === "ana";
+  $("calView").hidden = ana; $("anaView").hidden = !ana;
+  if(ana) renderAnalysis();
+});
 
 init();
 </script>
