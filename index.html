@@ -324,7 +324,18 @@ const GRADES = [
   {min:10, label:"つ抜け", v:"--g6"}, {min:8, label:"8〜9枚", v:"--s5"}, {min:6, label:"6〜7枚", v:"--s4"},
   {min:4, label:"4〜5枚", v:"--s3"}, {min:2, label:"2〜3枚", v:"--s2"}, {min:0, label:"0〜1枚", v:"--s1"},
 ];
-const gradeOf = v => GRADES.find(g => v >= g.min);
+// サイズ評価 = その日の最大サイズ（全船の最大cm）
+const SGRADES = [
+  {min:70, label:"70cm〜", v:"--g6"}, {min:60, label:"60cm台", v:"--s4"}, {min:50, label:"50cm台", v:"--s2"}, {min:0, label:"〜49cm", v:"--s1"},
+];
+const METRICS = {
+  count: {key:"avg", grades:GRADES, unit:"枚", d1:1, d2:2, dec:1, topName:"つ抜け", title:"数（竿頭の枚数）",
+    desc:"その日の評価＝各便の竿頭の平均枚数（10枚以上は「つ抜け」で最高、それ未満は2枚ごと）。チャリコも1枚に数えます。"},
+  size: {key:"size", grades:SGRADES, unit:"cm", d1:2.5, d2:5, dec:1, topName:"70cm〜", title:"サイズ（その日の最大cm）",
+    desc:"その日の評価＝その日に報告された最大サイズ（全船で一番大きい1匹）。記事にサイズが書かれた日だけが対象です。大きい魚が出た日ほど書かれやすいので、小さい側が少なめに偏ります。"},
+};
+let ANA_MODE = "count";
+const gradeOf = (v, G=GRADES) => G.find(g => v >= g.min);
 const TIERS = ["S","A","B","C","D"];
 const TIER_VAR = {S:"--s5",A:"--s4",B:"--s3",C:"--s2",D:"--s1"};
 const DIR8 = {"北":"北","北北東":"北東","北東":"北東","東北東":"北東","東":"東","東南東":"南東","南東":"南東","南南東":"南東","南":"南","南南西":"南西","南西":"南西","西南西":"南西","西":"西","西北西":"北西","北西":"北西","北北西":"北西","静穏":"静穏"};
@@ -338,7 +349,8 @@ function buildDays(db){
   const days = [];
   for(const [date, day] of Object.entries(db.days)){
     const tops = day.catches.filter(c => c.top != null).map(c => c.top);
-    if(!tops.length) continue;
+    const cms = day.catches.filter(c => c.max_cm != null).map(c => c.max_cm);
+    if(!tops.length && !cms.length) continue;
     const [s,e] = WIN;
     const w = day.weather || {}, hr = w.hourly || {}, td = day.tide, cu = day.current;
     const prev = db.days[addDays(date,-1)], prevG = prev && prev.weather ? prev.weather.gust_max : null;
@@ -349,8 +361,8 @@ function buildDays(db){
     const dirs = (hr.wdir||[]).slice(s, e).filter(Boolean).map(x=>DIR8[x]||x);
     const dirMode = dirs.length ? Object.entries(dirs.reduce((m,x)=>(m[x]=(m[x]||0)+1,m),{})).sort((a,b)=>b[1]-a[1])[0][0] : null;
     const highs = td ? td.high.map(x=>x.cm) : [], lows = td ? td.low.map(x=>x.cm) : [];
-    const avg = mean(tops);
-    days.push({ date, avg, grade: gradeOf(avg), trips: tops.length,
+    const avg = tops.length ? mean(tops) : null, size = cms.length ? Math.max(...cms) : null;
+    days.push({ date, avg, size, grades: {count: avg==null ? null : gradeOf(avg, GRADES), size: size==null ? null : gradeOf(size, SGRADES)}, trips: tops.length,
       f: {
         tide_name: td ? td.name : null,
         tide_range: highs.length && lows.length ? Math.max(...highs) - Math.min(...lows) : null,
@@ -395,10 +407,12 @@ function quantEdges(vals, step){
 }
 function fmtNum(x, it){ const d = it.step < 0.5 ? (it.step < 0.1 ? 2 : 1) : (it.step < 1 ? 1 : 0); const s = (+x).toFixed(d); return it.signed && x > 0 ? "+"+s : s; }
 
-function analyze(days){
-  const base = mean(days.map(d=>d.avg)) || 0;
+function analyze(allDays, mode){
+  const M = METRICS[mode], G = M.grades, val = d => d[M.key];
+  const days = allDays.filter(d => val(d) != null).map(d => ({...d, v: val(d), grade: d.grades[mode]}));
+  const base = mean(days.map(d=>d.v)) || 0;
   const K = 5; // 日数が少ない区分を全体平均に寄せる強さ（5日分）
-  const tierOf = adj => { const d = adj - base; return d >= 2 ? "S" : d >= 1 ? "A" : d > -1 ? "B" : d > -2 ? "C" : "D"; };
+  const tierOf = adj => { const d = adj - base; return d >= M.d2 ? "S" : d >= M.d1 ? "A" : d > -M.d1 ? "B" : d > -M.d2 ? "C" : "D"; };
   const items = ITEMS.map(it => {
     const rows = days.filter(t => t.f[it.k] != null);
     let bins;
@@ -420,18 +434,18 @@ function analyze(days){
     }
     const out = bins.map(b => {
       const ds = rows.filter(b.test), n = ds.length;
-      const m = n ? mean(ds.map(d=>d.avg)) : null, adj = (ds.reduce((x,d)=>x+d.avg,0) + base*K)/(n + K);
-      const dist = GRADES.map(g => ds.filter(d => d.grade === g).length);
+      const m = n ? mean(ds.map(d=>d.v)) : null, adj = (ds.reduce((x,d)=>x+d.v,0) + base*K)/(n + K);
+      const dist = G.map(g => ds.filter(d => d.grade === g).length);
       return {label:b.label, n, mean:m, adj, dist, tsunuke: n ? dist[0]/n : null, tier: n < 5 ? null : tierOf(adj)};
     }).filter(b => b.n > 0);
     return {...it, bins:out};
   });
-  const dist = GRADES.map(g => days.filter(d => d.grade === g).length);
-  return {base, n:days.length, dist, items};
+  const dist = G.map(g => days.filter(d => d.grade === g).length);
+  return {base, n:days.length, dist, items, M};
 }
 
-function distBar(dist, n){
-  return `<div class="dbar">${GRADES.map((g,i)=> dist[i] ? `<i style="width:${dist[i]/n*100}%;background:var(${g.v})" title="${g.label} ${dist[i]}日"></i>` : "").join("")}</div>`;
+function distBar(dist, n, G=GRADES){
+  return `<div class="dbar">${G.map((g,i)=> dist[i] ? `<i style="width:${dist[i]/n*100}%;background:var(${g.v})" title="${g.label} ${dist[i]}日"></i>` : "").join("")}</div>`;
 }
 
 let ANA = null, ANA_YEAR = "all";
@@ -440,36 +454,39 @@ function renderAnalysis(){
   if(!ANA) ANA = {days: buildDays(DB), byYear: {}};
   const years = [...new Set(ANA.days.map(t=>t.date.slice(0,4)))].sort();
   if(ANA_YEAR !== "all" && !years.includes(ANA_YEAR)) ANA_YEAR = "all";
-  if(!ANA.byYear[ANA_YEAR]) ANA.byYear[ANA_YEAR] = analyze(ANA_YEAR === "all" ? ANA.days : ANA.days.filter(t => t.date.startsWith(ANA_YEAR)));
-  const A = ANA.byYear[ANA_YEAR], pct = x => x==null ? "-" : Math.round(x*100)+"%";
-  const legend = `<div class="glegend">${GRADES.map(g=>`<span><i style="background:var(${g.v})"></i>${g.label}</span>`).join("")}</div>`;
-  let h = `<div class="yearbar">${["all", ...years].map(y => `<button class="${y===ANA_YEAR?"on":""}" data-year="${y}">${y==="all"?"全期間":y+"年"}</button>`).join("")}</div>
-    <h2 class="ana-title">釣れやすい条件（${ANA_YEAR==="all"?"全期間":ANA_YEAR+"年"}）</h2>
-    <p class="note">対象 ${A.n}日。その日の評価＝各便の竿頭の平均枚数（10枚以上は「つ抜け」で最高、それ未満は2枚ごと）。全体の平均は <b>${A.base.toFixed(1)}枚</b>。Tierは条件ごとの平均との差で決めています（日数が少ない区分は全体に寄せて判定、5日未満は判定なし）。風・波・潮の速さなどは朝便の時間帯（5〜12時）の値です。</p>
-    <div class="panel"><h3>日ごとの評価の内訳</h3>${distBar(A.dist, A.n)}${legend}
-    <p class="note">${GRADES.map((g,i)=>`${g.label} ${A.dist[i]}日`).join("／")}</p></div>`;
+  const ck = ANA_MODE + ":" + ANA_YEAR;
+  if(!ANA.byYear[ck]) ANA.byYear[ck] = analyze(ANA_YEAR === "all" ? ANA.days : ANA.days.filter(t => t.date.startsWith(ANA_YEAR)), ANA_MODE);
+  const A = ANA.byYear[ck], M = A.M, G = M.grades, U = M.unit, pct = x => x==null ? "-" : Math.round(x*100)+"%";
+  const f1 = x => (+x).toFixed(M.dec);
+  const legend = `<div class="glegend">${G.map(g=>`<span><i style="background:var(${g.v})"></i>${g.label}</span>`).join("")}</div>`;
+  let h = `<div class="yearbar modebar">${Object.entries(METRICS).map(([k,m]) => `<button class="${k===ANA_MODE?"on":""}" data-mode="${k}">${k==="count"?"🐟 数":"📏 サイズ"}</button>`).join("")}</div>
+    <div class="yearbar">${["all", ...years].map(y => `<button class="${y===ANA_YEAR?"on":""}" data-year="${y}">${y==="all"?"全期間":y+"年"}</button>`).join("")}</div>
+    <h2 class="ana-title">釣れやすい条件：${M.title}（${ANA_YEAR==="all"?"全期間":ANA_YEAR+"年"}）</h2>
+    <p class="note">対象 ${A.n}日。${M.desc}全体の平均は <b>${f1(A.base)}${U}</b>。Tierは条件ごとの平均との差で決めています（日数が少ない区分は全体に寄せて判定、5日未満は判定なし）。風・波・潮の速さなどは朝便の時間帯（5〜12時）の値です。</p>
+    <div class="panel"><h3>日ごとの評価の内訳</h3>${distBar(A.dist, A.n, G)}${legend}
+    <p class="note">${G.map((g,i)=>`${g.label} ${A.dist[i]}日`).join("／")}</p></div>`;
   const pool = {S:[],A:[],B:[],C:[],D:[]};
   A.items.forEach(it => it.bins.forEach(b => { if(b.tier) pool[b.tier].push({it, b}); }));
   h += `<div class="panel"><h3>総合Tier表</h3><div class="tierlist">`;
   for(const t of TIERS){
     pool[t].sort((x,y)=>y.b.adj-x.b.adj);
-    const chips = pool[t].map(x=>`<span class="chip"><b>${esc(x.it.name.replace(/（.*）/,""))}</b> ${esc(x.b.label)}<small>平均${x.b.mean.toFixed(1)}枚・つ抜け${pct(x.b.tsunuke)}・${x.b.n}日</small></span>`).join("");
+    const chips = pool[t].map(x=>`<span class="chip"><b>${esc(x.it.name.replace(/（.*）/,""))}</b> ${esc(x.b.label)}<small>平均${f1(x.b.mean)}${U}・${M.topName}${pct(x.b.tsunuke)}・${x.b.n}日</small></span>`).join("");
     const body = !pool[t].length ? `<span class="note">なし</span>`
       : t === "B" ? `<details class="bfold"><summary>全体とほぼ同じ ${pool[t].length}件（タップで表示）</summary><div class="tchips">${chips}</div></details>` : chips;
     h += `<div class="trow"><div class="tlabel t${t}" style="background:var(${TIER_VAR[t]})">${t}</div><div class="tchips">${body}</div></div>`;
   }
-  h += `</div><p class="note">S＝全体平均より2枚以上多い／A＝1〜2枚多い／B＝ほぼ同じ（±1枚未満）／C＝1〜2枚少ない／D＝2枚以上少ない</p></div>`;
+  h += `</div><p class="note">S＝全体平均より${M.d2}${U}以上${ANA_MODE==="size"?"大きい":"多い"}／A＝${M.d1}〜${M.d2}${U}${ANA_MODE==="size"?"大きい":"多い"}／B＝ほぼ同じ（±${M.d1}${U}未満）／C＝${M.d1}〜${M.d2}${U}${ANA_MODE==="size"?"小さい":"少ない"}／D＝${M.d2}${U}以上${ANA_MODE==="size"?"小さい":"少ない"}</p></div>`;
   for(const it of A.items){
-    h += `<div class="panel"><h3>${esc(it.name)}</h3>${legend}<table class="anat"><tr><th>条件</th><th>Tier</th><th>評価の内訳</th><th class="n">平均</th><th class="n">つ抜け</th><th class="n">日数</th></tr>`;
+    h += `<div class="panel"><h3>${esc(it.name)}</h3>${legend}<table class="anat"><tr><th>条件</th><th>Tier</th><th>評価の内訳</th><th class="n">平均${U}</th><th class="n">${M.topName}</th><th class="n">日数</th></tr>`;
     for(const b of it.bins){
       h += `<tr><td>${esc(b.label)}</td><td>${b.tier ? `<span class="tb t${b.tier}" style="background:var(${TIER_VAR[b.tier]})">${b.tier}</span>` : `<span class="note">参考</span>`}</td>
-        <td>${distBar(b.dist, b.n)}</td><td class="n">${b.mean.toFixed(1)}</td><td class="n">${pct(b.tsunuke)}</td><td class="n">${b.n}</td></tr>`;
+        <td>${distBar(b.dist, b.n, G)}</td><td class="n">${f1(b.mean)}</td><td class="n">${pct(b.tsunuke)}</td><td class="n">${b.n}</td></tr>`;
     }
-    h += `</table>${it.k==="month"||it.k==="sst"?'<p class="note">季節によって釣れる数そのものが大きく変わるため、水温や月の差には季節の影響が含まれます。</p>':""}</div>`;
+    h += `</table>${it.k==="month"||it.k==="sst"?'<p class="note">季節によって釣れる数やサイズそのものが大きく変わるため、水温や月の差には季節の影響が含まれます。</p>':""}</div>`;
   }
   h += `<p class="note">注意：釣れなかった日は投稿されにくく、悪い日が少なめに偏ります。また条件どうしが重なっている（例：大潮の日は潮も速い、夏は水温が高い）ため、ここでの差は「その条件の時に釣れていた」という傾向で、原因とは限りません。</p>`;
   $("anaView").innerHTML = h;
-  $("anaView").querySelectorAll(".yearbar button").forEach(b => b.onclick = () => { ANA_YEAR = b.dataset.year; renderAnalysis(); });
+  $("anaView").querySelectorAll(".yearbar button").forEach(b => b.onclick = () => { if(b.dataset.mode) ANA_MODE = b.dataset.mode; else ANA_YEAR = b.dataset.year; renderAnalysis(); });
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("on", x===b));

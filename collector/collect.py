@@ -59,26 +59,45 @@ def parse_numbers(text: str) -> dict:
         top = 10
     total = num(r"船中\s*(?:合計)?\s*(\d{1,4})\s*(?:枚|匹|尾)", t) or num(r"(?:鯛|真鯛|マダイ)\s*(\d{1,4})\s*枚", t)
     people = num(r"(\d{1,2})\s*(?:名様|名|人)(?:で|乗船|乗り)", t)
-    sizes = [float(x) for x in re.findall(r"(\d{2}(?:\.\d)?)\s*(?:cm|センチ|㎝)", t, re.I)]
-    sizes = [s for s in sizes if 20 <= s <= 110]
+    sizes = sizes_from_text(t)
     return dict(top=top, total=total, people=people, max_cm=max(sizes) if sizes else None)
 
-def is_tairaba(text: str) -> bool:
-    if any(w.lower() in text.lower() for w in TAIRABA_WORDS):
-        return True
-    return False
 
-def clean_comment(text: str) -> str | None:
-    """記事本文を全文保存（改行は残し、サイトの定型部分だけ切る）"""
+_OTHER = "カレイ|ハマチ|ブリ|メジロ|サワラ|サゴシ|ヒラメ|アコウ|ガシラ|タコ|マゴチ|コチ|イサキ|スズキ|シーバス|アジ|サバ|太刀魚|タチウオ|青物"
+_CM = re.compile(r"(\d{2}(?:\.\d)?)\s*(?:cm|センチ|㎝)", re.I)
+
+def sizes_from_text(text: str) -> list[float]:
+    """本文からその日に釣れた魚のサイズ(cm)を拾う。ダービー順位・大会の合計・過去の記録・測定ルールなどの定型文は除く"""
     t = unicodedata.normalize("NFKC", text or "")
-    t = re.sub(r"[ \t\u3000]+", " ", t)
-    t = re.sub(r"\n\s*\n+", "\n", t).strip()
-    for stop in ("受付時間", "カテゴリ", "アーカイブ", "続きを表示", "このブログの人気記事", "ご予約は", "Copyright"):
-        i = t.find(stop)
-        if i > 5:
-            t = t[:i]
-    t = t.strip()
-    return t or None
+    t = re.sub(r"※[^\n]*", "", t)
+    out = []
+    for m in _CM.finditer(t):
+        pre, post = t[max(0, m.start() - 15):m.start()], t[m.end():m.end() + 12]
+        if re.search(r"\d位\s*\S{0,8}$", pre[-8:]) or re.search(r"[+=＋]\s*$", pre) or re.match(r"\s*[+=]", post):
+            continue
+        if re.match(r"\s*[(（]\s*\d{1,2}月\d{1,2}日", post) or re.match(r"\s*(以上から|から測定|以上を?測定|以上は測定)", post):
+            continue
+        if re.match(r"\s*(まで|未満|以下)", post) or re.search(_OTHER, post[:12]) or re.search(_OTHER, pre[-6:]):
+            continue
+        if re.search(r"(先月|先週|昨日|前回|昨年|去年|これまでの記録)[^\n。]{0,12}$", pre):
+            continue
+        v = float(m.group(1))
+        if 20 <= v <= 110:
+            out.append(v)
+    return out
+
+
+def fix_sizes(db: dict) -> None:
+    """最大cmの整理：空なら本文から補う。定型文(ダービー順位・他魚・大会合計など)から拾った値は本文から取り直す。
+    本文に無い値（Museが入力した値など）はそのまま残す"""
+    for day in db.get("days", {}).values():
+        for c in day.get("catches") or []:
+            s = sizes_from_text(c.get("comment"))
+            mx = max(s) if s else None
+            raw = [float(x) for x in _CM.findall(unicodedata.normalize("NFKC", c.get("comment") or ""))]
+            v = c.get("max_cm")
+            if v is None or (float(v) in raw and float(v) not in s):
+                c["max_cm"] = mx
 
 
 def find_date(text: str, year: int) -> dt.date | None:
@@ -633,6 +652,7 @@ def collect_range(db, seen, start, end, today, skip_catches):
 
 
 def save(db, seen):
+    fix_sizes(db)
     db["days"] = dict(sorted(db["days"].items()))
     db["updated"] = dt.datetime.now(JST).isoformat(timespec="seconds")
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)

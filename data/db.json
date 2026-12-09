@@ -51486,7 +51486,7 @@
      "top": 17,
      "total": null,
      "people": null,
-     "max_cm": 80.0
+     "max_cm": null
     }
    ],
    "status": "reported",
@@ -53273,7 +53273,7 @@
      "top": 13,
      "total": 68,
      "people": null,
-     "max_cm": null
+     "max_cm": 50.0
     },
     {
      "boat": "島虎丸",
@@ -60344,7 +60344,7 @@
      "top": null,
      "total": null,
      "people": null,
-     "max_cm": null
+     "max_cm": 67.0
     },
     {
      "boat": "村由丸",
@@ -92885,7 +92885,7 @@
      "top": 7,
      "total": 59,
      "people": null,
-     "max_cm": null
+     "max_cm": 40.0
     },
     {
      "boat": "村由丸",
@@ -101276,7 +101276,7 @@
      "top": 5,
      "total": 33,
      "people": null,
-     "max_cm": null
+     "max_cm": 50.0
     },
     {
      "boat": "村由丸",
@@ -112089,7 +112089,7 @@
      "top": 4,
      "total": 11,
      "people": null,
-     "max_cm": null,
+     "max_cm": 40.0,
      "comment_partial": false
     }
    ],
@@ -118246,7 +118246,7 @@
      "top": 6,
      "total": 24,
      "people": null,
-     "max_cm": null,
+     "max_cm": 60.0,
      "comment_partial": false
     },
     {
@@ -120082,7 +120082,7 @@
      "top": null,
      "total": 2,
      "people": null,
-     "max_cm": null,
+     "max_cm": 80.0,
      "comment_partial": false
     },
     {
@@ -136752,7 +136752,7 @@
      "top": 4,
      "total": null,
      "people": null,
-     "max_cm": 58.0,
+     "max_cm": null,
      "comment_partial": false
     },
     {
@@ -139019,7 +139019,7 @@
      "top": 2,
      "total": 9,
      "people": null,
-     "max_cm": null
+     "max_cm": 71.0
     },
     {
      "boat": "恵比寿丸",
@@ -139682,7 +139682,7 @@
      "top": 4,
      "total": 25,
      "people": null,
-     "max_cm": null,
+     "max_cm": 71.0,
      "comment_partial": false
     },
     {
@@ -141410,7 +141410,7 @@
      "top": 3,
      "total": 13,
      "people": null,
-     "max_cm": null
+     "max_cm": 63.0
     }
    ],
    "status": "reported",
@@ -142963,7 +142963,7 @@
      "top": 4,
      "total": 19,
      "people": null,
-     "max_cm": null
+     "max_cm": 67.0
     }
    ],
    "status": "reported",
@@ -143974,7 +143974,7 @@
      "top": 4,
      "total": 8,
      "people": 4,
-     "max_cm": null
+     "max_cm": 70.0
     }
    ],
    "status": "reported",
@@ -145903,7 +145903,7 @@
      "top": 2,
      "total": null,
      "people": null,
-     "max_cm": null,
+     "max_cm": 64.0,
      "comment_partial": false
     },
     {
@@ -152033,7 +152033,7 @@
      "top": 6,
      "total": 46,
      "people": null,
-     "max_cm": null,
+     "max_cm": 78.0,
      "comment_partial": false
     },
     {
@@ -152368,7 +152368,7 @@
      "top": 5,
      "total": 19,
      "people": null,
-     "max_cm": null
+     "max_cm": 75.0
     }
    ],
    "status": "reported",
@@ -169381,7 +169381,7 @@
      "top": 8,
      "total": null,
      "people": null,
-     "max_cm": null
+     "max_cm": 82.0
     }
    ],
    "status": "reported",
@@ -172877,7 +172877,7 @@
      "top": null,
      "total": null,
      "people": null,
-     "max_cm": 55.0,
+     "max_cm": null,
      "comment_partial": false,
      "alt_sources": [
       "https://www.instagram.com/p/DcAmDSemKL3/"
@@ -191016,7 +191016,7 @@
      "top": 8,
      "total": null,
      "people": null,
-     "max_cm": null,
+     "max_cm": 40.0,
      "comment_partial": false
     },
     {
