@@ -100,6 +100,24 @@ def fix_sizes(db: dict) -> None:
                 c["max_cm"] = mx
 
 
+def is_tairaba(text: str) -> bool:
+    if any(w.lower() in text.lower() for w in TAIRABA_WORDS):
+        return True
+    return False
+
+def clean_comment(text: str) -> str | None:
+    """記事本文を全文保存（改行は残し、サイトの定型部分だけ切る）"""
+    t = unicodedata.normalize("NFKC", text or "")
+    t = re.sub(r"[ \t\u3000]+", " ", t)
+    t = re.sub(r"\n\s*\n+", "\n", t).strip()
+    for stop in ("受付時間", "カテゴリ", "アーカイブ", "続きを表示", "このブログの人気記事", "ご予約は", "Copyright"):
+        i = t.find(stop)
+        if i > 5:
+            t = t[:i]
+    t = t.strip()
+    return t or None
+
+
 def find_date(text: str, year: int) -> dt.date | None:
     m = re.search(r"(20\d\d)[./年-](\d{1,2})[./月-](\d{1,2})", text)
     if m:
