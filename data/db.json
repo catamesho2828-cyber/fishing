@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-29T08:06:02+09:00",
+ "updated": "2026-12-29T08:28:27+09:00",
  "boats": [
   "島虎丸",
   "恵比寿丸",
@@ -214154,8 +214154,8 @@
      "vessel": null,
      "trip": "午前便",
      "source": "https://shimatoramaru.com/blog/1798442423.html",
-     "note": null,
-     "comment": "⁡\n満員御礼ありがとうございます😊🚢\n⁡\n最大真鯛64cm🐟\n次は、61cm🐟\n次は、55cm🐟でした(*^^*)\n⁡\n皆さまのお陰で良い釣果となりました✨✨\n雪の振る中、最後までありがとうございました😊\nまたのお越しを心より、お待ちしております(*^^*)\n24時間予約システムからお願い致します🙇‍♀️\nネットからの御予約を優先させて頂いております😊\n#島虎丸#明石#明石タイラバ#明石鯛ラバネット予約受付中",
+     "note": "Muse経由（Instagram）",
+     "comment": "いつもありがとうございます🐟\nチャーター便等もご希望ありましたら、\nお問い合わせください😁\n12月28日(月)タイラバ午前便(島虎丸🟥テント)\n満員御礼ありがとうございます😊🚢\n最大真鯛64cm🐟\n次は、61cm🐟\n次は、55cm🐟でした(*^^*)\n皆さまのお陰で良い釣果となりました✨✨\n雪の振る中、最後までありがとうございました😊\nまたのお越しを心より、お待ちしております(*^^*)\n24時間予約システムからお願い致します🙇‍♀️\nネットからの御予約を優先させて頂いております😊\n#島虎丸#明石#明石タイラバ#明石鯛ラバネット予約受付中",
      "top_plus": false,
      "top": null,
      "total": null,
@@ -214163,7 +214163,8 @@
      "max_cm": 64.0,
      "alt_sources": [
       "https://www.instagram.com/p/Dhe8wEYGIBz/"
-     ]
+     ],
+     "comment_partial": false
     },
     {
      "boat": "村由丸",
@@ -214176,7 +214177,8 @@
      "top": 10,
      "total": 64,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     },
     {
      "boat": "村由丸",
@@ -214189,7 +214191,8 @@
      "top": 15,
      "total": 59,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
