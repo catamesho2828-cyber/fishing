@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-30T05:32:52+09:00",
+ "updated": "2026-12-30T05:55:36+09:00",
  "boats": [
   "島虎丸",
   "恵比寿丸",
@@ -214497,7 +214497,8 @@
      "top": 6,
      "total": 44,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     },
     {
      "boat": "ステイゴールド",
@@ -214510,7 +214511,8 @@
      "top": 7,
      "total": 61,
      "people": null,
-     "max_cm": 48.0
+     "max_cm": 48.0,
+     "comment_partial": false
     }
    ],
    "status": "reported",
