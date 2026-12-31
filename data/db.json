@@ -1,5 +1,5 @@
 {
- "updated": "2027-01-01T05:19:03+09:00",
+ "updated": "2027-01-01T05:39:36+09:00",
  "boats": [
   "島虎丸",
   "恵比寿丸",
@@ -215097,7 +215097,7 @@
    "catches": [
     {
      "boat": "島虎丸",
-     "vessel": null,
+     "vessel": "島虎丸",
      "trip": "タイラバ午前便",
      "source": "https://www.instagram.com/p/DhmuTY_GPWq/",
      "note": "Muse経由（Instagram）",
@@ -215109,7 +215109,8 @@
      "max_cm": null,
      "alt_sources": [
       "https://shimatoramaru.com/blog/1798703231.html"
-     ]
+     ],
+     "comment_partial": false
     },
     {
      "boat": "島虎丸",
@@ -215122,7 +215123,8 @@
      "top": null,
      "total": null,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     },
     {
      "boat": "村由丸",
@@ -215135,7 +215137,8 @@
      "top": 10,
      "total": 37,
      "people": null,
-     "max_cm": null
+     "max_cm": null,
+     "comment_partial": false
     }
    ],
    "status": "reported",
